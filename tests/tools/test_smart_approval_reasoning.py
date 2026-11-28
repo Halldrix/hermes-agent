@@ -43,3 +43,25 @@ def test_verdict_goes_out_with_thinking_off():
 ])
 def test_operator_reasoning_setting_wins(task_config):
     assert _verdict_wire(task_config)["reasoning_effort"] == "high"
+
+
+def _verdict_call(task_config):
+    """kwargs of the guardian's call for a given auxiliary.approval config."""
+    with patch("agent.auxiliary_task_config._get_auxiliary_task_config", return_value=task_config), \
+            patch.object(auxiliary_client, "_get_auxiliary_task_config", return_value=task_config), \
+            patch("agent.auxiliary_client.call_llm", return_value=_reply("APPROVE")) as call_llm:
+        assert _smart_approve("python -c \"print('hi')\"", "script execution via -c flag") == "approve"
+        return call_llm.call_args.kwargs
+
+
+def test_verdict_max_tokens_comes_from_config():
+    assert _verdict_call({"max_tokens": 256})["max_tokens"] == 256
+
+
+def test_verdict_max_tokens_defaults_to_16():
+    assert _verdict_call({})["max_tokens"] == 16
+
+
+@pytest.mark.parametrize("bad", [0, -1, "abc", None, True])
+def test_invalid_verdict_max_tokens_falls_back_to_16(bad):
+    assert _verdict_call({"max_tokens": bad})["max_tokens"] == 16

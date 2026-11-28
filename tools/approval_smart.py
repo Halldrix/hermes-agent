@@ -165,6 +165,14 @@ def _verdict_reasoning() -> dict | None:
     return {"enabled": False}
 
 
+def _verdict_max_tokens() -> int:
+    """Verdict output budget, default 16. A larger value only helps with thinking enabled."""
+    from agent.auxiliary_task_config import _get_auxiliary_task_config
+
+    raw = _get_auxiliary_task_config("approval").get("max_tokens")
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 16
+
+
 def _smart_approve(command: str, description: str) -> str:
     """Ask the auxiliary LLM; return 'approve', 'deny', or 'escalate' (uncertain/failed).
 
@@ -199,7 +207,7 @@ def _smart_approve(command: str, description: str) -> str:
             "Respond with exactly one word: APPROVE, DENY, or ESCALATE"
         )
         response = call_llm(
-            task="approval", temperature=0, max_tokens=16, timeout=smart_timeout,
+            task="approval", temperature=0, max_tokens=_verdict_max_tokens(), timeout=smart_timeout,
             messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
             reasoning_config=_verdict_reasoning(),
         )
