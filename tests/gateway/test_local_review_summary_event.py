@@ -55,6 +55,21 @@ def test_local_review_summary_follows_the_turn_settlement_and_is_never_fenced():
     assert adapter_sends == []
 
 
+def test_local_review_summary_carries_the_on_demand_detail():
+    published = []
+    turn, adapter_sends = _runner(Platform.LOCAL, published)
+    send, _release = turn._make_bg_review_callbacks()
+    send(
+        '💾 Self-improvement review: memory updated',
+        detail='Memory ➕ prefers terse replies',
+    )
+    assert published == [('s', 'review.summary', {
+        'text': '💾 Self-improvement review: memory updated',
+        'detail': 'Memory ➕ prefers terse replies',
+    })]
+    assert adapter_sends == []
+
+
 def test_platform_review_summary_still_waits_for_the_post_delivery_release():
     published = []
     turn, _ = _runner(Platform.TELEGRAM, published)

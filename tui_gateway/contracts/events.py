@@ -377,6 +377,7 @@ class ReviewSummaryPayload(Payload):
     """``server`` background_review_callback."""
 
     text: str
+    detail: str | None = None
 
 
 event("review.summary", ReviewSummaryPayload, doc="Background review of the last turn finished.")
