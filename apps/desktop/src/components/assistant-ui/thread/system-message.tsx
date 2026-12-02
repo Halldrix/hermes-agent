@@ -86,11 +86,56 @@ const ContentRefusedNote: FC<{ notice: string; userText: string }> = ({ notice, 
   </MessagePrimitive.Root>
 )
 
+const ReviewNote: FC<{ detail: string; label: string; summary: string }> = ({ detail, label, summary }) => {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <MessagePrimitive.Root
+      className="flex w-full min-w-0 max-w-full items-start gap-1.5 self-start py-0.5"
+      data-role="system"
+      data-slot="aui_system-message-root"
+    >
+      <div className="min-w-0 flex-1" data-conversation-scaffold="">
+        <ScaffoldRow onToggle={summary ? () => setOpen(value => !value) : undefined} open={open}>
+          <span className="tool-memory-legendary-glyph flex h-(--conversation-line-height) w-3.5 shrink-0 items-center justify-center">
+            <ToolIcon className="text-(--tool-memory-legendary-icon)" name="brain" size="0.875rem" />
+          </span>
+          <span className={cn(SCAFFOLD_LABEL_CLASS, 'tool-memory-legendary-title shrink-0 text-transparent')}>
+            {label}
+          </span>
+          {detail && (
+            <span className={cn(SCAFFOLD_LABEL_CLASS, 'tool-memory-legendary-meta min-w-0 wrap-anywhere')}>
+              {detail}
+            </span>
+          )}
+        </ScaffoldRow>
+        {open && summary && (
+          <div
+            className={cn(
+              SCAFFOLD_LABEL_CLASS,
+              'tool-memory-legendary-meta mt-1 block whitespace-pre-wrap wrap-anywhere pl-5'
+            )}
+            data-slot="review-summary-detail"
+          >
+            {summary}
+          </div>
+        )}
+      </div>
+    </MessagePrimitive.Root>
+  )
+}
+
 export const SystemMessage: FC = () => {
   const { t } = useI18n()
   const text = useAuiState(s => messageContentText(s.message.content))
   const asyncResult = useAuiState(s => s.message.metadata.custom?.asyncResult)
   const processResult = useAuiState(s => s.message.metadata.custom?.asyncResultKind === 'process')
+
+  const reviewDetail = useAuiState(s => {
+    const value = s.message.metadata.custom?.reviewDetail
+
+    return typeof value === 'string' ? value : ''
+  })
 
   const contentRefused = useAuiState(
     s => s.message.metadata.custom?.contentRefused as undefined | { notice?: string }
@@ -129,24 +174,12 @@ export const SystemMessage: FC = () => {
   const reviewNote = text.match(REVIEW_NOTE_RE)
 
   if (reviewNote?.groups) {
-    const detail = reviewNote.groups.detail.trim()
-
     return (
-      <MessagePrimitive.Root
-        className="flex w-full min-w-0 max-w-full items-start gap-1.5 self-start py-0.5"
-        data-role="system"
-        data-slot="aui_system-message-root"
-      >
-        <span className="tool-memory-legendary-glyph flex h-(--conversation-line-height) w-3.5 shrink-0 items-center justify-center">
-          <ToolIcon className="text-(--tool-memory-legendary-icon)" name="brain" size="0.875rem" />
-        </span>
-        <span className={cn(SCAFFOLD_LABEL_CLASS, 'tool-memory-legendary-title shrink-0 text-transparent')}>
-          {reviewNote.groups.label.trim()}
-        </span>
-        {detail && (
-          <span className={cn(SCAFFOLD_LABEL_CLASS, 'tool-memory-legendary-meta min-w-0 wrap-anywhere')}>{detail}</span>
-        )}
-      </MessagePrimitive.Root>
+      <ReviewNote
+        detail={reviewNote.groups.detail.trim()}
+        label={reviewNote.groups.label.trim()}
+        summary={reviewDetail}
+      />
     )
   }
 

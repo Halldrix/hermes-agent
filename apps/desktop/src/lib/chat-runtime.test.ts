@@ -213,6 +213,21 @@ describe('toRuntimeMessage timeline metadata', () => {
   })
 })
 
+describe('toRuntimeMessage review detail', () => {
+  it('carries the on-demand review detail in system metadata', () => {
+    const runtime = toRuntimeMessage({
+      id: 'review-1',
+      parts: [{ text: 'review:Self-improvement review: Skill \'demo\' patched', type: 'text' }],
+      reviewDetail: '📝 Skill \'demo\' patched: "old" → "new"',
+      role: 'system'
+    })
+
+    expect((runtime.metadata?.custom as { reviewDetail?: string }).reviewDetail).toBe(
+      '📝 Skill \'demo\' patched: "old" → "new"'
+    )
+  })
+})
+
 describe('coalesceToolOnlyAssistants toolCallId uniqueness', () => {
   // Regression contract for #87857: two individually-clean assistant rows can
   // share a toolCallId (structural carry-over re-attaching a cached row's tool

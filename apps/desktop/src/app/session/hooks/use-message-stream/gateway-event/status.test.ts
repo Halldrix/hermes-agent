@@ -131,3 +131,30 @@ describe('gateway `error` event → error card + toast', () => {
     expect($notifications.get()).toEqual([expect.objectContaining({ message: sentence })])
   })
 })
+
+describe('review.summary detail', () => {
+  it('stores a 300-code-point on-demand detail on the local system row', () => {
+    const updateSessionState = vi.fn()
+    const base = errorContext('').ctx
+
+    const payload = {
+      detail: 'x'.repeat(350),
+      text: "💾 Self-improvement review: Skill 'demo' patched"
+    } as GatewayEventContext['payload']
+
+    const ctx = {
+      ...base,
+      deps: { ...base.deps, updateSessionState },
+      event: { payload, session_id: 'sess-1', type: 'review.summary' },
+      payload
+    } as GatewayEventContext
+
+    expect(handleStatusEvent(ctx)).toBe(true)
+
+    const [sessionId, update] = updateSessionState.mock.calls[0]
+    const state = update({ messages: [] })
+    expect(sessionId).toBe('sess-1')
+    expect(state.messages[0].parts[0].text).toBe("review:Self-improvement review: Skill 'demo' patched")
+    expect(state.messages[0].reviewDetail).toHaveLength(300)
+  })
+})

@@ -44,6 +44,9 @@ export type ChatMessage = {
   /** Result body only; the system text remains the compact completion label. */
   asyncResult?: string
   asyncResultKind?: 'process'
+  /** On-demand account of what a background review applied, shown by the
+   *  self-improvement row's disclosure. Absent on older backends. */
+  reviewDetail?: string
   timestamp?: number
   completedAt?: number
   pending?: boolean
@@ -117,6 +120,8 @@ export type GatewayEventPayload = {
   preview?: string
   result?: unknown
   summary?: string
+  /** review.summary: optional on-demand detail about what the review applied. */
+  detail?: string
   error?: string | boolean
   // error — the gateway's machine-readable cause, when it has one (currently
   // "provider_not_configured" from a failed agent init). Absent on older

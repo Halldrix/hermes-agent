@@ -18,13 +18,13 @@ $displayTimestamps.set(true)
 const timestamp = new Date('2026-05-01T00:00:00.000Z')
 stubThreadEnvironment()
 
-function Harness({ text, asyncResult }: { text: string; asyncResult?: string }) {
+function Harness({ text, asyncResult, reviewDetail }: { text: string; asyncResult?: string; reviewDetail?: string }) {
   const message = {
     id: 'system-1',
     role: 'system',
     content: [{ type: 'text', text }],
     createdAt: timestamp,
-    metadata: { custom: { timelineTimestamp: timestamp.getTime() / 1000, asyncResult } }
+    metadata: { custom: { timelineTimestamp: timestamp.getTime() / 1000, asyncResult, reviewDetail } }
   } as unknown as ThreadMessage
 
   const runtime = useExternalStoreRuntime<ThreadMessage>({
@@ -95,6 +95,35 @@ describe('background report disclosure', () => {
   })
 })
 
+describe('self-improvement review disclosure', () => {
+  const text = "review:Self-improvement review: Skill 'demo' patched"
+  const detail = '📝 Skill \'demo\' patched: "old" → "new"'
+
+  it('reveals the on-demand detail on click and collapses it again', () => {
+    const { container, getByRole } = render(<Harness reviewDetail={detail} text={text} />)
+
+    expect(container.textContent).not.toContain(detail)
+    const toggle = getByRole('button', { name: /Self-improvement review/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain(detail)
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(container.textContent).not.toContain(detail)
+  })
+
+  it('stays non-interactive when the backend has no detail to show', () => {
+    const { getByRole } = render(<Harness text={text} />)
+
+    const row = getByRole('button', { name: /Self-improvement review/ }) as HTMLButtonElement
+    expect(row.disabled).toBe(true)
+    expect(row.getAttribute('aria-expanded')).toBeNull()
+  })
+})
+
 describe('system message timestamp text separation', () => {
   it('separates an ordinary system row timestamp in accessible and copied text', () => {
     const { container } = render(<Harness text="Review saved." />)
@@ -129,6 +158,7 @@ describe('slash output face', () => {
   it('renders a usage-window /usage block (plan gauges) monospace', () => {
     const output =
       'Session Token Usage\nInput tokens:                 13,527\n\nNous Plan\nToday  [||        ]  20% used'
+
     const { container } = render(<Harness text={`slash:/usage\n${output}`} />)
 
     expect(body(container)?.className).toContain('font-mono')
