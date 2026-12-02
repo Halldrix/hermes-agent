@@ -16,6 +16,7 @@ import threading
 import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from inspect import signature
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from agent.i18n import t
@@ -656,6 +657,9 @@ _COMBINED_REVIEW_PROMPT = (
 )
 
 
+REVIEW_SUMMARY_DETAIL_LIMIT = 300
+
+
 def _preview(text: str, limit: int) -> str:
     return text[:limit] + ("…" if len(text) > limit else "")
 
@@ -753,6 +757,19 @@ def _prior_tool_keys(prior_snapshot: list[dict]) -> tuple[set, set]:
     return ids, contents
 
 
+def _verbose_skill_operation(result: dict, operation: dict) -> Optional[str]:
+    """Verbose line for one applied batch operation, when its arguments carry a diff."""
+    if result.get("action") != "patch":
+        return None
+    old_string = operation.get("old_string", "") or ""
+    new_string = operation.get("new_string", "") or ""
+    if not (old_string or new_string):
+        return None
+    return _verbose_skill_line(
+        {}, {**operation, "action": "patch", "name": result.get("name", "")}, ""
+    )
+
+
 def _action_lines(data: dict, detail: dict, verbose: bool) -> list[str]:
     """Summary line(s) for one successful notify-tool result (``[]`` when nothing to report)."""
     if data.get("staged"):
@@ -775,10 +792,17 @@ def _action_lines(data: dict, detail: dict, verbose: bool) -> list[str]:
         results = data.get("results")
         if not data.get("operations_applied") or not isinstance(results, list):
             return []
+        operations = detail.get("operations")
+        operations = operations if isinstance(operations, list) else []
         lines = []
-        for result in results:
+        for index, result in enumerate(results):
             if not isinstance(result, dict) or result.get("success") is not True:
                 continue
+            operation = operations[index] if index < len(operations) and isinstance(operations[index], dict) else {}
+            if verbose and operation:
+                if line := _verbose_skill_operation(result, operation):
+                    lines.append(line)
+                    continue
             verb_key = verbs.get(result.get("action"))
             if verb_key and result.get("name"):
                 path = f" ({result['file_path']})" if result.get("file_path") else ""
@@ -834,6 +858,22 @@ def summarize_background_review_actions(
             continue
         actions.extend(_action_lines(data, call_details.get(tcid) or {}, verbose))
     return actions
+
+
+def _review_summary_detail(review_messages: list[dict], prior_snapshot: list[dict]) -> str:
+    """Bounded, factual account of what the review applied, for on-demand display."""
+    try:
+        actions = summarize_background_review_actions(
+            review_messages, prior_snapshot, notification_mode="verbose"
+        )
+    except Exception:
+        logger.debug("Could not build background review detail", exc_info=True)
+        return ""
+    summary = " · ".join(dict.fromkeys(line.strip() for line in actions if line and line.strip()))
+    summary = " ".join(summary.split())
+    if len(summary) <= REVIEW_SUMMARY_DETAIL_LIMIT:
+        return summary
+    return summary[:REVIEW_SUMMARY_DETAIL_LIMIT - 1].rstrip() + "…"
 
 
 def build_memory_write_metadata(
@@ -1482,12 +1522,34 @@ def _run_review_fork(
     st.review_agent = None
 
 
-def _publish_review_summary(agent: Any, actions: list[str]) -> None:
+def _deliver_review_summary(callback: Callable[..., Any], message: str, detail: str) -> None:
+    """Deliver the optional detail to callbacks that declare it; older callbacks get one arg."""
+    if detail:
+        try:
+            callback_signature = signature(callback)
+        except (TypeError, ValueError):
+            pass
+        else:
+            try:
+                callback_signature.bind(message, detail=detail)
+            except TypeError:
+                pass
+            else:
+                callback(message, detail=detail)
+                return
+    callback(message)
+
+
+def _publish_review_summary(agent: Any, actions: list[str], detail: str = "") -> None:
     summary = " · ".join(dict.fromkeys(actions))
     agent._safe_print(t("display.review.summary_cli", summary=summary))
     if agent.background_review_callback:
         with suppress(Exception):
-            agent.background_review_callback(t("display.review.summary_callback", summary=summary))
+            _deliver_review_summary(
+                agent.background_review_callback,
+                t("display.review.summary_callback", summary=summary),
+                detail,
+            )
 
 
 def _run_review_in_thread(
@@ -1563,7 +1625,8 @@ def _run_review_in_thread(
             actions = []
         _log_review_completion(st.review_usage, _classify_review_result(actions))
         if actions:
-            _publish_review_summary(agent, actions)
+            detail = _review_summary_detail(st.review_messages, messages_snapshot)
+            _publish_review_summary(agent, actions, detail)
     except Exception as e:
         logger.warning("Background memory/skill review failed: %s", e)
         if st.review_usage:
