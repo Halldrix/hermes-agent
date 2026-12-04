@@ -876,6 +876,20 @@ def _review_summary_detail(review_messages: list[dict], prior_snapshot: list[dic
     return summary[:REVIEW_SUMMARY_DETAIL_LIMIT - 1].rstrip() + "…"
 
 
+def _review_summary_text(final_response: str) -> str:
+    """The last model-authored SUMMARY line, normalized and capped for the row."""
+    summary = ""
+    for line in reversed((final_response or "").splitlines()):
+        stripped = line.strip()
+        if stripped.startswith("SUMMARY:"):
+            summary = stripped[len("SUMMARY:"):].strip()
+            break
+    summary = " ".join(summary.split())
+    if len(summary) <= REVIEW_SUMMARY_DETAIL_LIMIT:
+        return summary
+    return summary[:REVIEW_SUMMARY_DETAIL_LIMIT - 1].rstrip() + "…"
+
+
 def build_memory_write_metadata(
     agent: Any, *, write_origin: Optional[str] = None, execution_context: Optional[str] = None,
     task_id: Optional[str] = None, tool_call_id: Optional[str] = None,

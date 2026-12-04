@@ -5,6 +5,7 @@ from agent.background_review import (
     _deliver_review_summary,
     _publish_review_summary,
     _review_summary_detail,
+    _review_summary_text,
 )
 
 
@@ -80,3 +81,19 @@ def test_deliver_without_detail_does_not_need_a_keyword_capable_callback():
     seen = []
     _deliver_review_summary(seen.append, "message", "")
     assert seen == ["message"]
+
+
+def test_summary_text_uses_the_last_marker_line():
+    text = "Done.\nSUMMARY: first\nmore prose\nSUMMARY:  Second   line  "
+    assert _review_summary_text(text) == "Second line"
+
+
+def test_summary_text_rejects_empty_or_missing_marker():
+    assert _review_summary_text("SUMMARY:   \n") == ""
+    assert _review_summary_text("Nothing to save.") == ""
+
+
+def test_summary_text_caps_to_300_code_points():
+    summary = _review_summary_text("SUMMARY: " + "á" * 350)
+    assert len(summary) == 300
+    assert summary.endswith("…")
