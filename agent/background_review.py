@@ -661,7 +661,7 @@ REVIEW_SUMMARY_DETAIL_LIMIT = 300
 
 _REVIEW_SUMMARY_INSTRUCTION = (
     "\n\nWhen you finish, output exactly one final line:\n"
-    "SUMMARY: <one sentence, at most 300 characters, in the same language as the user's latest message>\n"
+    "SUMMARY: <one sentence, at most 300 characters, in the same language as the user's messages in the conversation above>\n"
     "Mention only changes you actually saved in this review. "
     "No preamble, no markdown, no extra lines. "
     "If you saved nothing, do not output a SUMMARY line."

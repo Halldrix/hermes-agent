@@ -146,3 +146,7 @@ def test_run_review_fork_captures_final_response_and_appends_instruction(monkeyp
     assert seen["calls"] == 1
     assert br._REVIEW_SUMMARY_INSTRUCTION in seen["kwargs"]["user_message"]
     assert st.review_final_response == expected
+
+
+def test_summary_instruction_uses_the_reviewed_conversation_language():
+    assert "conversation above" in br._REVIEW_SUMMARY_INSTRUCTION
