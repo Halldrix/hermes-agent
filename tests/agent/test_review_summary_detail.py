@@ -1,9 +1,13 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
+from agent import background_review as br
 from agent.background_review import (
     _deliver_review_summary,
     _publish_review_summary,
+    _review_detail_text,
     _review_summary_detail,
     _review_summary_text,
 )
@@ -97,3 +101,48 @@ def test_summary_text_caps_to_300_code_points():
     summary = _review_summary_text("SUMMARY: " + "á" * 350)
     assert len(summary) == 300
     assert summary.endswith("…")
+
+
+def test_detail_prefers_model_summary_and_falls_back():
+    messages = _batch_patch_messages("old text", "new text")
+    assert _review_detail_text("SUMMARY: Resumen del modelo", messages, []) == "Resumen del modelo"
+
+    fallback = _review_detail_text("", messages, [])
+    assert fallback == br._review_summary_detail(messages, [])
+    assert "Skill 'demo' patched" in fallback
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [({"final_response": "SUMMARY: Hola", "messages": []}, "SUMMARY: Hola"), ("nope", "")],
+)
+def test_run_review_fork_captures_final_response_and_appends_instruction(monkeypatch, result, expected):
+    seen = {"calls": 0}
+
+    class FakeReviewAgent:
+        _review_attended = False
+        _session_messages = []
+
+        def run_conversation(self, **kwargs):
+            seen["calls"] += 1
+            seen["kwargs"] = kwargs
+            return result
+
+        def release_clients(self):
+            pass
+
+    monkeypatch.setattr(br, "build_cache_parity_fork", lambda *a, **k: (FakeReviewAgent(), None, False))
+    monkeypatch.setattr(br, "_review_tool_whitelist", lambda *a, **k: (set(), set()))
+    monkeypatch.setattr(br, "_track_review_fork", lambda *a, **k: None)
+    monkeypatch.setattr(br, "_snapshot_review_usage", lambda *a, **k: {})
+    monkeypatch.setattr(br, "_record_review_usage_to_parent", lambda *a, **k: None)
+    monkeypatch.setattr(br, "_release_fork_clients", lambda *a, **k: None)
+    monkeypatch.setattr("hermes_cli.plugins.set_thread_tool_whitelist", lambda *a, **k: None)
+    monkeypatch.setattr("hermes_cli.plugins.clear_thread_tool_whitelist", lambda *a, **k: None)
+
+    st = br._ReviewForkState()
+    br._run_review_fork(SimpleNamespace(), [], "prompt", None, None, st)
+
+    assert seen["calls"] == 1
+    assert br._REVIEW_SUMMARY_INSTRUCTION in seen["kwargs"]["user_message"]
+    assert st.review_final_response == expected

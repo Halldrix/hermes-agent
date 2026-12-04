@@ -659,6 +659,14 @@ _COMBINED_REVIEW_PROMPT = (
 
 REVIEW_SUMMARY_DETAIL_LIMIT = 300
 
+_REVIEW_SUMMARY_INSTRUCTION = (
+    "\n\nWhen you finish, output exactly one final line:\n"
+    "SUMMARY: <one sentence, at most 300 characters, in the same language as the user's latest message>\n"
+    "Mention only changes you actually saved in this review. "
+    "No preamble, no markdown, no extra lines. "
+    "If you saved nothing, do not output a SUMMARY line."
+)
+
 
 def _preview(text: str, limit: int) -> str:
     return text[:limit] + ("…" if len(text) > limit else "")
@@ -888,6 +896,15 @@ def _review_summary_text(final_response: str) -> str:
     if len(summary) <= REVIEW_SUMMARY_DETAIL_LIMIT:
         return summary
     return summary[:REVIEW_SUMMARY_DETAIL_LIMIT - 1].rstrip() + "…"
+
+
+def _review_detail_text(
+    final_response: str, review_messages: list[dict], prior_snapshot: list[dict]
+) -> str:
+    """Prefer the model-authored summary; fall back to the deterministic detail."""
+    return _review_summary_text(final_response) or _review_summary_detail(
+        review_messages, prior_snapshot
+    )
 
 
 def build_memory_write_metadata(
@@ -1438,6 +1455,7 @@ class _ReviewForkState:
 
     review_agent: Any = None
     review_messages: list[dict] = field(default_factory=list)
+    review_final_response: str = ""
     review_usage: dict[str, Any] = field(default_factory=dict)
     store: Any = None  # the fork's own reference on the parent's store, for its usage write
 
@@ -1511,13 +1529,17 @@ def _run_review_fork(
     try:
         if review_run is None or review_run.begin_request(st.review_agent):
             # Routed -> digest (cache cold anyway); same model -> full snapshot (warm cache reads).
-            st.review_agent.run_conversation(
+            result = st.review_agent.run_conversation(
                 user_message=(
                     prompt + "\n\nYou can only call " + memory_phrase_prompt +
                     "management tools. Other tools will be denied "
                     "at runtime — do not attempt them." + prompt_extra
+                    + _REVIEW_SUMMARY_INSTRUCTION
                 ),
                 conversation_history=_digest_history(messages_snapshot) if _routed else messages_snapshot,
+            )
+            st.review_final_response = (
+                str(result.get("final_response") or "") if isinstance(result, dict) else ""
             )
     finally:
         clear_thread_tool_whitelist()
@@ -1639,7 +1661,9 @@ def _run_review_in_thread(
             actions = []
         _log_review_completion(st.review_usage, _classify_review_result(actions))
         if actions:
-            detail = _review_summary_detail(st.review_messages, messages_snapshot)
+            detail = _review_detail_text(
+                st.review_final_response, st.review_messages, messages_snapshot
+            )
             _publish_review_summary(agent, actions, detail)
     except Exception as e:
         logger.warning("Background memory/skill review failed: %s", e)
