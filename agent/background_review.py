@@ -1396,7 +1396,10 @@ def _review_tool_whitelist(
     # (#105921): a skill-nudge review never gets the memory tool, so an unattended fork cannot
     # act on the memory tool's "consolidate now" hint and delete entries no one reviewed.
     memory_on = review_agent._memory_enabled or review_agent._user_profile_enabled
-    review_toolsets = ["memory", "skills"] if memory_on and review_memory else ["skills"]
+    # With an external memory provider the legacy tool must stay out of dispatch: its writes go
+    # to MEMORY.md/USER.md, and the review fork never mirrors them back to the provider (#105921).
+    external_memory = review_memory and _external_memory_manager(review_agent) is not None
+    review_toolsets = ["memory", "skills"] if memory_on and review_memory and not external_memory else ["skills"]
     whitelist = {t["function"]["name"] for t in get_tool_definitions(enabled_toolsets=review_toolsets, quiet_mode=True)}
     # Read-only file tools: denying read_file/search_files caused a per-review denial storm that
     # starved the loop (read_file also registers the read with the read-before-write guard).

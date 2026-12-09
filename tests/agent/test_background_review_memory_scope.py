@@ -292,6 +292,17 @@ class TestProviderToolWhitelistScope:
         assert "mnemosyne_remember" in whitelist
         assert "mnemosyne_remember" in extra
 
+    def test_memory_review_with_provider_excludes_the_legacy_memory_tool(self):
+        # The provider owns durable memory: the legacy tool would write MEMORY.md/USER.md
+        # (and its fork writes are never mirrored back), so it must not be dispatchable.
+        manager, _provider = _manager_with_provider()
+        fork = _review_agent()
+        fork._memory_manager = bg._ExternalMemoryView(manager)
+        fork.valid_tool_names = {"mnemosyne_remember", "skill_manage"}
+        whitelist, _extra = bg._review_tool_whitelist(fork, None, review_memory=True)
+        assert "memory" not in whitelist
+        assert "mnemosyne_remember" in whitelist
+
     def test_skill_only_review_keeps_provider_tools_denied(self):
         manager, _provider = _manager_with_provider()
         fork = _review_agent()
