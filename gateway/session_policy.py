@@ -437,6 +437,8 @@ def build_policy(params, config, *, private_secrets=None, profile_terminal=True,
     from hermes_constants import get_hermes_home
 
     source = params.get('source', 'cli')
+    if source == 'mobile':  # Hermes Go labels itself mobile; it is the same GUI client as the desktop
+        source = 'gui'
     if source == 'a2a':
         from gateway.session_a2a import build_forward_policy
         return build_forward_policy(params, config, private_secrets=private_secrets)

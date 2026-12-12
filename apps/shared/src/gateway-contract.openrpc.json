@@ -8654,7 +8654,8 @@
               "gui",
               "acp",
               "tool",
-              "oneshot"
+              "oneshot",
+              "mobile"
             ],
             "title": "Source",
             "type": "string"
