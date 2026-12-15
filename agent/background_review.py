@@ -1202,6 +1202,26 @@ class _ExternalMemoryView:
     def notify_memory_tool_write(self, *args, **kwargs) -> None:  return None
 
 
+def _review_fork_fallback_chain(agent: Any, task_cfg: Optional[dict[str, Any]]) -> Optional[list[dict[str, Any]]]:
+    """Fallback chain for the review fork, or ``None`` to inherit the constructor default.
+
+    Routed reviews have their own ``auxiliary.background_review.fallback_chain``
+    when declared (``[]`` disables it); otherwise they follow the main
+    ``fallback_providers``/``fallback_model`` chain, so a dead primary route
+    (e.g. an exhausted custom provider) does not silently kill every review.
+    Same-model forks keep the parent's live chain for cache parity.
+    """
+    from hermes_cli.fallback_config import get_fallback_chain
+
+    task = _background_review_task_config(task_cfg)
+    if "fallback_chain" in task:
+        chain = get_fallback_chain({"fallback_providers": task.get("fallback_chain")})
+        return chain or None
+    if getattr(agent, "_fallback_chain", None):
+        return [dict(entry) for entry in agent._fallback_chain]
+    return None
+
+
 def _fork_init_kwargs(agent: Any, rt: dict[str, Any], routed: bool, max_iterations: int,
                       task_cfg: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """AIAgent constructor kwargs for the review fork. skip_memory=True: an external memory plugin
@@ -1223,6 +1243,8 @@ def _fork_init_kwargs(agent: Any, rt: dict[str, Any], routed: bool, max_iteratio
     }
     if isinstance(rt.get("max_tokens"), int):
         kwargs["max_tokens"] = rt["max_tokens"]
+    if (fallback_chain := _review_fork_fallback_chain(agent, task_cfg)) is not None:
+        kwargs["fallback_model"] = fallback_chain
     if isinstance(rt.get("command"), str) and rt["command"]:
         kwargs.update(acp_command=rt["command"], acp_args=rt.get("args") or [])
     if not routed:

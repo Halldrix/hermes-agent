@@ -265,3 +265,76 @@ def test_background_review_whitelist_includes_configured_extra_tools(
     assert "propose_shared_memory" in captured["review_prompt"]
 
 
+def _capture_fork_init_kwargs(agent, *, task_cfg=None, routed=True):
+    """Return the kwargs ``_fork_init_kwargs`` would pass to ``AIAgent`` for ``agent``."""
+    from agent.background_review import _fork_init_kwargs
+
+    rt = {"model": "review-model", "provider": "custom:bynara", "routed": routed}
+    return _fork_init_kwargs(agent, rt, routed, 10, task_cfg)
+
+
+def test_review_fork_inherits_configured_fallback_chain(tmp_path, monkeypatch):
+    """A routed fork must be born with a fallback chain.
+
+    Regression: the fork was constructed without ``fallback_model``, so a
+    402 on its primary route (``custom:bynara`` exhausted) was terminal
+    even though ``auxiliary.background_review.fallback_chain`` was
+    configured. The fork now inherits that chain (normalized).
+    """
+    hermes_home = tmp_path / ".hermes"
+    hermes_home.mkdir()
+    (hermes_home / "config.yaml").write_text(
+        "auxiliary:\n"
+        "  background_review:\n"
+        "    provider: custom:bynara\n"
+        "    model: muse-ember-1.1-free\n"
+        "    fallback_chain:\n"
+        "      - provider: nvidia\n"
+        "        model: stepfun-ai/step-5-preview\n"
+        "      - provider: nvidia\n"
+        "        model: moonshotai/kimi-k3.1-pro\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+
+    import run_agent
+    from hermes_cli import config as config_module
+
+    config_module._LOAD_CONFIG_CACHE.clear()
+    config_module._RAW_CONFIG_CACHE.clear()
+
+    agent = _make_agent_stub(run_agent.AIAgent)  # no _fallback_chain attr
+    kwargs = _capture_fork_init_kwargs(agent)
+
+    assert kwargs["fallback_model"] == [
+        {"provider": "nvidia", "model": "stepfun-ai/step-5-preview"},
+        {"provider": "nvidia", "model": "moonshotai/kimi-k3.1-pro"},
+    ]
+
+
+def test_review_fork_prefers_task_chain_over_parent_chain():
+    """The task's own ``fallback_chain`` wins; the parent's chain is the fallback."""
+    import run_agent
+
+    agent = _make_agent_stub(run_agent.AIAgent)
+    agent._fallback_chain = [{"provider": "openrouter", "model": "parent-model"}]
+
+    task_kwargs = _capture_fork_init_kwargs(
+        agent,
+        task_cfg={
+            "fallback_chain": [{"provider": "nvidia", "model": "task-model"}],
+        },
+    )
+    assert task_kwargs["fallback_model"] == [
+        {"provider": "nvidia", "model": "task-model"}
+    ]
+
+    parent_kwargs = _capture_fork_init_kwargs(agent, task_cfg={})
+    assert parent_kwargs["fallback_model"] == [
+        {"provider": "openrouter", "model": "parent-model"}
+    ]
+    # Copied, not aliased: mutating the fork's chain must not touch the parent's.
+    parent_kwargs["fallback_model"][0]["model"] = "mutated"
+    assert agent._fallback_chain[0]["model"] == "parent-model"
+
+
