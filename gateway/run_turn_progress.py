@@ -117,6 +117,19 @@ def _tool_complete_payload(call_id, tool_name, args, result, *, is_error=None, v
         is_error = _detect_tool_failure(tool_name, result)[0]
     payload = {**_tool_lifecycle_payload(call_id, tool_name, args), "is_error": bool(is_error),
                "result": bounded_result(result, is_error)}
+    # MCP App presentation hint (Desktop/Webapp only): present only when the tool
+    # declares an app AND the result carries MCP structured fields. Absent otherwise,
+    # so ACP and every other viewer keep reading exactly the contract above.
+    if isinstance(result, str) and str(tool_name or "").startswith("mcp__"):
+        try:
+            import json as _json
+            parsed = _json.loads(result)
+            if isinstance(parsed, dict) and ("_meta" in parsed or "structuredContent" in parsed):
+                from tools.mcp.schema import mcp_app_for_registered_tool
+                if descriptor := mcp_app_for_registered_tool(str(tool_name)):
+                    payload["mcp_app"] = descriptor
+        except Exception:
+            pass
     if verbose:
         from tui_gateway.tool_progress import _tool_result_text
         payload["result_text"] = _tool_result_text(result)

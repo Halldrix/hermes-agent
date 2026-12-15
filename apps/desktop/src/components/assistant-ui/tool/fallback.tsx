@@ -79,6 +79,7 @@ import {
   isFileEditTool,
   isPreviewableTarget,
   looksRedundant,
+  parseMaybeObject,
   type SearchResultRow,
   selectMessageRunning,
   toolCopyPayload,
@@ -89,6 +90,7 @@ import {
   type ToolTitleAction,
   type ToolView
 } from './fallback-model'
+import { McpAppCard } from './mcp-app-card'
 import { isToolCallPart, summarizeToolRun } from './run-summary'
 import {
   ToolOutputPreviewBar,
@@ -1004,7 +1006,21 @@ function ToolEntryBody({
       {showInlineDiff && (
         <FileDiffPanel className="-mt-1.5" diff={view.inlineDiff} path={isFileEdit ? view.subtitle : undefined} />
       )}
-      {showDetail && !showPayload && (
+      {view.mcpApp && view.status !== 'error' && !showPayload && (
+        <McpAppCard
+          args={
+            part.args && typeof part.args === 'object' && !Array.isArray(part.args)
+              ? (part.args as Record<string, unknown>)
+              : undefined
+          }
+          descriptor={view.mcpApp}
+          result={(() => {
+            const parsed = parseMaybeObject(part.result)
+            return '_meta' in parsed || 'structuredContent' in parsed ? parsed : { detail: view.detail }
+          })()}
+        />
+      )}
+      {showDetail && !showPayload && !view.mcpApp && (
         <ToolDetailBody
           detailSections={detailSections}
           fullHeight={part.toolName === 'cronjob'}

@@ -45,6 +45,8 @@ function noticeEnding(ctx: GatewayEventContext, cleared: AgentNoticePayload | un
   return scope === 'session' || scope === 'account' ? { owner: noticeOwner(ctx), scope } : undefined
 }
 
+const REVIEW_DETAIL_MAX_CHARS = 300
+
 /** Lifecycle text that announces the session left its selected model for a fallback. */
 export function isFallbackSwitchStatus(kind: string | undefined, text: string): boolean {
   if (kind === 'fallback') {
@@ -315,6 +317,10 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
       .trim()
       .replace(/^[^\p{L}\p{N}]+/u, '')
 
+    const reviewDetail = Array.from(coerceGatewayText(payload?.detail).trim())
+      .slice(0, REVIEW_DETAIL_MAX_CHARS)
+      .join('')
+
     if (text && sessionId) {
       // Keyed by the frame, not the clock: a second copy of this event keeps its one row.
       const id = noticeId('review-summary', event)
@@ -322,6 +328,22 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
       // Only this live arrival earns the row's one-shot entrance (HADESK-590);
       // reconnect replays, remounts, chat switches and reloads render it settled.
       appendNoticeOnce(deps, sessionId, { at: occurredAt, entrance: !event.replayed, id, text: `review:${text}` })
+
+      flushQueuedDeltas(sessionId)
+      updateSessionState(sessionId, state => ({
+        ...state,
+        messages: [
+          ...state.messages,
+          {
+            id: `review-summary-${Date.now()}`,
+            role: 'system',
+            parts: [textPart(`review:${text}`, occurredAt)],
+            timestamp: occurredAt,
+            ...(reviewDetail ? { reviewDetail } : {})
+          }
+        ]
+      }))
+
     }
 
     return true

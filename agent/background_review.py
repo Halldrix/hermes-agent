@@ -16,6 +16,7 @@ import threading
 import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from inspect import signature
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from agent.i18n import t
@@ -462,13 +463,14 @@ _MEMORY_ROUTING_BLOCK = (
     "unless the user marked it general ('always', 'from now on', 'remember') or stated a standing "
     "like/dislike ('I hate X', 'stop doing Y'). If unsure, leave it "
     "out — a wrong fact misleads every future session.\n\n"
+    "Save with the memory tool, using the target that matches the store.\n\n"
 )
 
 _MEMORY_REVIEW_PROMPT = (
     "Review the conversation above and consider saving to memory if appropriate.\n\n"
     "Memory has " + _MEMORY_ROUTING_BLOCK +
-    "If something stands out, save it once, in the right store, using the memory tool with the "
-    "matching target. If nothing is worth saving, just say 'Nothing to save.' and stop."
+    "If something stands out, save it once, in the right store. "
+    "If nothing is worth saving, just say 'Nothing to save.' and stop."
 )
 
 # Shared shape contract for anything written into a skill. The failure mode this prevents is the
@@ -655,6 +657,17 @@ _COMBINED_REVIEW_PROMPT = (
 )
 
 
+REVIEW_SUMMARY_DETAIL_LIMIT = 300
+
+_REVIEW_SUMMARY_INSTRUCTION = (
+    "\n\nWhen you finish, output exactly one final line:\n"
+    "SUMMARY: <one sentence, at most 300 characters, in the same language as the user's messages in the conversation above>\n"
+    "Mention only changes you actually saved in this review. "
+    "No preamble, no markdown, no extra lines. "
+    "If you saved nothing, do not output a SUMMARY line."
+)
+
+
 def _preview(text: str, limit: int) -> str:
     return text[:limit] + ("…" if len(text) > limit else "")
 
@@ -711,7 +724,9 @@ def _collect_review_call_details(review_messages: list[dict]) -> tuple[set, dict
     """Map review-agent tool_call ids -> parsed call arguments for notify tools. Result JSON only
     says "Entry added"; the call arguments carry action, target and content previews. Restricting
     to notify tools keeps helper tools from surfacing as memory work just because they succeeded."""
-    notify_tools = {"memory", "skill_manage"}
+    _static_notify = {"memory", "skill_manage"}
+    def _is_notify(name: str) -> bool:
+        return name in _static_notify or name.startswith("mnemosyne_")
     all_tool_call_ids: set = set()
     call_details: dict = {}
     for msg in review_messages or []:
@@ -725,7 +740,7 @@ def _collect_review_call_details(review_messages: list[dict]) -> tuple[set, dict
             tcid = tc.get("id")
             if tcid:
                 all_tool_call_ids.add(tcid)
-            if fn_name not in notify_tools or not tcid:
+            if _is_notify(fn_name) is False or not tcid:
                 continue
             try:
                 args = json.loads(fn.get("arguments", "{}"))
@@ -750,6 +765,19 @@ def _prior_tool_keys(prior_snapshot: list[dict]) -> tuple[set, set]:
     return ids, contents
 
 
+def _verbose_skill_operation(result: dict, operation: dict) -> Optional[str]:
+    """Verbose line for one applied batch operation, when its arguments carry a diff."""
+    if result.get("action") != "patch":
+        return None
+    old_string = operation.get("old_string", "") or ""
+    new_string = operation.get("new_string", "") or ""
+    if not (old_string or new_string):
+        return None
+    return _verbose_skill_line(
+        {}, {**operation, "action": "patch", "name": result.get("name", "")}, ""
+    )
+
+
 def _action_lines(data: dict, detail: dict, verbose: bool) -> list[str]:
     """Summary line(s) for one successful notify-tool result (``[]`` when nothing to report)."""
     if data.get("staged"):
@@ -757,8 +785,13 @@ def _action_lines(data: dict, detail: dict, verbose: bool) -> list[str]:
         # consolidation proposal must surface here or it is silently lost (#105921).
         return [data["message"]] if data.get("proposal_staged") and data.get("message") else []
     message = data.get("message", "")
+    is_provider = isinstance(detail.get("tool"), str) and detail["tool"].startswith("mnemosyne_")
     target = data.get("target", "") or detail.get("target", "")
     is_skill = detail.get("tool") == "skill_manage"
+    if is_provider:
+        # External provider writes: provider tool results carry a status, not a legacy message,
+        # so the summary line is the generic provider-memory one.
+        return [t("display.review.label_updated", label=t("display.review.label.memory"))]
     if is_skill and "results" in data:
         # The requested operations are not evidence of applied writes (approval
         # and atomic rollback can leave all of them unapplied).
@@ -767,10 +800,17 @@ def _action_lines(data: dict, detail: dict, verbose: bool) -> list[str]:
         results = data.get("results")
         if not data.get("operations_applied") or not isinstance(results, list):
             return []
+        operations = detail.get("operations")
+        operations = operations if isinstance(operations, list) else []
         lines = []
-        for result in results:
+        for index, result in enumerate(results):
             if not isinstance(result, dict) or result.get("success") is not True:
                 continue
+            operation = operations[index] if index < len(operations) and isinstance(operations[index], dict) else {}
+            if verbose and operation:
+                if line := _verbose_skill_operation(result, operation):
+                    lines.append(line)
+                    continue
             verb_key = verbs.get(result.get("action"))
             if verb_key and result.get("name"):
                 path = f" ({result['file_path']})" if result.get("file_path") else ""
@@ -821,11 +861,58 @@ def summarize_background_review_actions(
         except (json.JSONDecodeError, TypeError):
             continue
         # Wrapper MCP servers may return a top-level list/scalar; only dict payloads carry
-        # ``success``/``_change``.
-        if not isinstance(data, dict) or not data.get("success"):
+        # ``success``/``_change``. External memory providers speak ``status`` instead
+        # (e.g. Mnemosyne ``stored``/``set``/``updated``); accept those write successes
+        # too, but never ``filtered``/``error``/``not_found`` or a bare read (``ok``).
+        if not isinstance(data, dict):
+            continue
+        provider_ok = data.get("status") in (
+            "stored", "stored_shared", "existing_shared", "set", "updated",
+            "invalidated", "deleted", "ended", "linked", "written", "done",
+        )
+        if not data.get("success") and not provider_ok:
             continue
         actions.extend(_action_lines(data, call_details.get(tcid) or {}, verbose))
     return actions
+
+
+def _review_summary_detail(review_messages: list[dict], prior_snapshot: list[dict]) -> str:
+    """Bounded, factual account of what the review applied, for on-demand display."""
+    try:
+        actions = summarize_background_review_actions(
+            review_messages, prior_snapshot, notification_mode="verbose"
+        )
+    except Exception:
+        logger.debug("Could not build background review detail", exc_info=True)
+        return ""
+    summary = " · ".join(dict.fromkeys(line.strip() for line in actions if line and line.strip()))
+    summary = " ".join(summary.split())
+    if len(summary) <= REVIEW_SUMMARY_DETAIL_LIMIT:
+        return summary
+    return summary[:REVIEW_SUMMARY_DETAIL_LIMIT - 1].rstrip() + "…"
+
+
+def _review_summary_text(final_response: str) -> str:
+    """The last model-authored SUMMARY line, normalized and capped for the row."""
+    summary = ""
+    for line in reversed((final_response or "").splitlines()):
+        stripped = line.strip()
+        if stripped.startswith("SUMMARY:"):
+            summary = stripped[len("SUMMARY:"):].strip()
+            break
+    summary = " ".join(summary.split())
+    if len(summary) <= REVIEW_SUMMARY_DETAIL_LIMIT:
+        return summary
+    return summary[:REVIEW_SUMMARY_DETAIL_LIMIT - 1].rstrip() + "…"
+
+
+def _review_detail_text(
+    final_response: str, review_messages: list[dict], prior_snapshot: list[dict]
+) -> str:
+    """Prefer the model-authored summary; fall back to the deterministic detail."""
+    return _review_summary_text(final_response) or _review_summary_detail(
+        review_messages, prior_snapshot
+    )
 
 
 def build_memory_write_metadata(
@@ -1021,6 +1108,129 @@ def _routed_reasoning_config(task_cfg: Optional[dict[str, Any]]) -> Optional[dic
     return parsed
 
 
+def _external_memory_manager(agent: Any) -> Any:
+    """The parent's MemoryManager if it carries a non-builtin provider, else None.
+
+    Providers must stay one-owner: the review fork gets a dispatch-only view (below), never
+    the parent's manager itself — the fork has no session of its own."""
+    manager = getattr(agent, "_memory_manager", None)
+    if manager is None:
+        return None
+    try:
+        providers = list(getattr(manager, "providers", ()) or ())
+    except Exception:
+        logger.warning("background review: could not enumerate memory providers", exc_info=True)
+        return None
+    return manager if any(getattr(p, "name", "") != "builtin" for p in providers) else None
+
+
+
+# The routing block for a review against an external memory provider (e.g. Mnemosyne). It
+# REPLACES _MEMORY_ROUTING_BLOCK in the review prompt: appending provider guidance after the
+# legacy block left two contradictory destinations and the fork wrote environment facts to
+# MEMORY.md through the legacy memory tool. Static text; the prompt cache is untouched.
+_EXTERNAL_MEMORY_REVIEW_BLOCK = (
+    "DURABLE MEMORY LIVES IN THE EXTERNAL PROVIDER (Mnemosyne), not in USER.md/MEMORY.md.\n"
+    "  • mnemosyne_recall before writing — check what already exists.\n"
+    "  • mnemosyne_remember for ordinary facts/preferences/insights, including environment facts, "
+    "tool quirks, config gotchas, paths and endpoints that used to go to MEMORY.md; "
+    "mnemosyne_remember_canonical for stable single-source-of-truth slots (identity, standing "
+    "preferences); mnemosyne_update/mnemosyne_invalidate to correct or supersede stale entries.\n"
+    "  • Do not use the legacy memory tool in this review — it writes USER.md/MEMORY.md, and "
+    "this installation routes durable memory to the provider.\n\n"
+    "One fact goes to ONE store, never both. Save only facts GROUNDED in this conversation — "
+    "a user message or tool result you can point to. Never infer traits, skill level, role, mood "
+    "or preferences from topic, tone or tools used, and never turn a one-off request into a "
+    "standing preference unless the user marked it general ('always', 'from now on', 'remember') "
+    "or stated a standing like/dislike. If unsure, leave it out — a wrong fact misleads every "
+    "future session.\n\n"
+    "Save with the mnemosyne_* tool that matches the fact.\n\n"
+)
+
+
+class _ExternalMemoryView:
+    """Dispatch-only view of the parent's external memory-provider manager for the review fork.
+
+    The review shares the parent's provider *process resources* (the provider instance is the
+    parent's) but no lifecycle: auto-turn hooks are no-ops/absent because the foreground turn
+    already ran sync/prefetch/session-end there, and the fork's harness prompt must never land in
+    the user's memory namespace. Same-model forks advertise the parent tools[] verbatim, so this
+    exists for has_tool/handle_tool_call dispatch and provider-tool injection on the routed path;
+    build_system_prompt() returns "" because the fork reuses the parent prompt bytes."""
+
+    def __init__(self, manager: Any) -> None:
+        self._manager = manager
+
+    @property
+    def providers(self):  # consumers only inspect names (e.g. the injection log line)
+        return [p for p in (getattr(self._manager, "providers", ()) or ()) if getattr(p, "name", "") != "builtin"]
+
+    def has_tool(self, name: str) -> bool:
+        try:
+            return bool(self._manager.has_tool(name))
+        except Exception:
+            logger.warning("background review: provider has_tool(%r) failed", name, exc_info=True)
+            return False
+
+    def get_all_tool_names(self) -> set:
+        try:
+            return set(self._manager.get_all_tool_names())
+        except Exception:
+            logger.warning("background review: provider get_all_tool_names() failed", exc_info=True)
+            return set()
+
+    def get_all_tool_schemas(self) -> list:
+        try:
+            return list(self._manager.get_all_tool_schemas())
+        except Exception:
+            logger.warning("background review: provider get_all_tool_schemas() failed", exc_info=True)
+            return []
+
+    def handle_tool_call(self, name: str, args: dict, **kwargs) -> str:
+        return self._manager.handle_tool_call(name, args, **kwargs)
+
+    def build_system_prompt(self) -> str:  # the fork reuses the parent's prompt bytes
+        return ""
+
+    def on_turn_start(self, *args, **kwargs) -> None:  return None
+    def on_session_start(self, *args, **kwargs) -> None:  return None
+    def on_session_switch(self, *args, **kwargs) -> None:  return None
+    def on_session_end(self, *args, **kwargs) -> None:  return None
+    def on_delegation(self, *args, **kwargs) -> None:  return None
+    def on_pre_compress(self, *args, **kwargs) -> str:  return ""
+    def prefetch_all(self, *args, **kwargs) -> str:  return ""
+    def queue_prefetch_all(self, *args, **kwargs) -> None:  return None
+    def sync_all(self, *args, **kwargs) -> None:  return None
+    def describe_recall(self) -> str:  return ""
+    def claim_teardown(self, *, session_end: bool = False, **kwargs) -> bool:  return False
+    def release_soft(self) -> None:  return None
+    def shutdown_all(self) -> None:  return None
+    def flush_pending(self, timeout: Optional[float] = None) -> bool:  return True
+    # The built-in memory tool's mirror of external providers: suppressed here — the fork's
+    # legacy writes have nothing to mirror that the parent didn't already commit in its turn.
+    def notify_memory_tool_write(self, *args, **kwargs) -> None:  return None
+
+
+def _review_fork_fallback_chain(agent: Any, task_cfg: Optional[dict[str, Any]]) -> Optional[list[dict[str, Any]]]:
+    """Fallback chain for the review fork, or ``None`` to inherit the constructor default.
+
+    Routed reviews have their own ``auxiliary.background_review.fallback_chain``
+    when declared (``[]`` disables it); otherwise they follow the main
+    ``fallback_providers``/``fallback_model`` chain, so a dead primary route
+    (e.g. an exhausted custom provider) does not silently kill every review.
+    Same-model forks keep the parent's live chain for cache parity.
+    """
+    from hermes_cli.fallback_config import get_fallback_chain
+
+    task = _background_review_task_config(task_cfg)
+    if "fallback_chain" in task:
+        chain = get_fallback_chain({"fallback_providers": task.get("fallback_chain")})
+        return chain or None
+    if getattr(agent, "_fallback_chain", None):
+        return [dict(entry) for entry in agent._fallback_chain]
+    return None
+
+
 def _fork_init_kwargs(agent: Any, rt: dict[str, Any], routed: bool, max_iterations: int,
                       task_cfg: Optional[dict[str, Any]] = None, voice: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """AIAgent constructor kwargs for the review fork. skip_memory=True: an external memory plugin
@@ -1035,10 +1245,15 @@ def _fork_init_kwargs(agent: Any, rt: dict[str, Any], routed: bool, max_iteratio
         "api_key": rt.get("api_key") or None, "credential_pool": rt.get("credential_pool"),
         "request_overrides": rt.get("request_overrides") or {}, "parent_session_id": agent.session_id,
         "enabled_toolsets": getattr(agent, "enabled_toolsets", None),
-        "disabled_toolsets": getattr(agent, "disabled_toolsets", None), "skip_memory": True,
+        "disabled_toolsets": getattr(agent, "disabled_toolsets", None),
+        "skip_memory": _external_memory_manager(agent) is None,
+        "memory_manager": (_ExternalMemoryView(mgr)
+                           if (mgr := _external_memory_manager(agent)) is not None else None),
     }
     if isinstance(rt.get("max_tokens"), int):
         kwargs["max_tokens"] = rt["max_tokens"]
+    if (fallback_chain := _review_fork_fallback_chain(agent, task_cfg)) is not None:
+        kwargs["fallback_model"] = fallback_chain
     if isinstance(rt.get("command"), str) and rt["command"]:
         kwargs.update(acp_command=rt["command"], acp_args=rt.get("args") or [])
     if not routed:
@@ -1230,7 +1445,10 @@ def _review_tool_whitelist(
     # (#105921): a skill-nudge review never gets the memory tool, so an unattended fork cannot
     # act on the memory tool's "consolidate now" hint and delete entries no one reviewed.
     memory_on = review_agent._memory_enabled or review_agent._user_profile_enabled
-    review_toolsets = ["memory", "skills"] if memory_on and review_memory else ["skills"]
+    # With an external memory provider the legacy tool must stay out of dispatch: its writes go
+    # to MEMORY.md/USER.md, and the review fork never mirrors them back to the provider (#105921).
+    external_memory = review_memory and _external_memory_manager(review_agent) is not None
+    review_toolsets = ["memory", "skills"] if memory_on and review_memory and not external_memory else ["skills"]
     whitelist = {t["function"]["name"] for t in get_tool_definitions(enabled_toolsets=review_toolsets, quiet_mode=True)}
     # Read-only file tools: denying read_file/search_files caused a per-review denial storm that
     # starved the loop (read_file also registers the read with the read-before-write guard).
@@ -1260,7 +1478,27 @@ def _review_tool_whitelist(
             configured_extra_tools = {name.strip() for name in extra_raw if isinstance(name, str) and name.strip()}
     except Exception:
         logger.debug("background_review extra_tools parse failed", exc_info=True)
-    return whitelist | configured_extra_tools, configured_extra_tools
+    # Provider tools (e.g. mnemosyne_*) when the parent carries an external memory provider: admit
+    # the ones the fork's advertised surface actually carries — dispatch only, never advertisement.
+    provider_memory_tools: set = set()
+    if review_memory:
+        manager = getattr(review_agent, "_memory_manager", None)
+        get_names = getattr(manager, "get_all_tool_names", None) if manager is not None else None
+        if callable(get_names):
+            try:
+                names = get_names()
+                provider_memory_tools = {
+                    name for name in (names if isinstance(names, (set, list, tuple)) else ())
+                    if isinstance(name, str)
+                }
+            except Exception:
+                logger.warning("background review: provider get_all_tool_names() failed; no provider memory tools admitted", exc_info=True)
+                provider_memory_tools = set()
+            valid = getattr(review_agent, "valid_tool_names", None)
+            if valid:
+                provider_memory_tools &= set(valid)
+    admitted = configured_extra_tools | provider_memory_tools
+    return whitelist | admitted, admitted
 
 
 @dataclass
@@ -1269,13 +1507,19 @@ class _ReviewForkState:
 
     review_agent: Any = None
     review_messages: list[dict] = field(default_factory=list)
+    review_final_response: str = ""
     review_usage: dict[str, Any] = field(default_factory=dict)
     store: Any = None  # the fork's own reference on the parent's store, for its usage write
 
 
 def _release_fork_clients(review_agent: Any) -> None:
     """The fork shares the foreground session ID: close() / shutdown_memory_provider() are
-    session-bound (close() kills that session's terminal processes), so release only clients."""
+    session-bound (close() kills that session's terminal processes), so release only clients.
+    The fork may hold a dispatch-only view of the parent's external memory-provider manager;
+    drop it first — release_clients() soft-releases whatever _memory_manager names, and the
+    parent, not the fork, owns the provider."""
+    with suppress(Exception):
+        review_agent._memory_manager = None
     with suppress(Exception):
         review_agent.release_clients()
 
@@ -1311,19 +1555,23 @@ def _run_review_fork(
     from hermes_cli.plugins import set_thread_tool_whitelist, clear_thread_tool_whitelist
     review_whitelist, configured_extra_tools = _review_tool_whitelist(st.review_agent, task_cfg, review_memory)
     extra_list = ", ".join(sorted(configured_extra_tools))
-    deny_extra = f" Configured extra tools also allowed: {extra_list}." if configured_extra_tools else ""
-    prompt_extra = f" Exception — these configured tools are also allowed: {extra_list}." if configured_extra_tools else ""
+    deny_extra = f" Also allowed: {extra_list}." if extra_list else ""
+    prompt_extra = f" Also allowed: {extra_list}." if extra_list else ""
     # Keep the deny/prompt wording in sync with the whitelist: a memory-less review must not
     # tell the model that memory is available, or it will burn iterations on denied calls.
-    memory_phrase_deny = " and memory for notes (add only)" if "memory" in review_whitelist else ""
-    memory_phrase_prompt = "memory and skill " if "memory" in review_whitelist else "skill "
+    memory_allowed = "memory" in review_whitelist or any(n.startswith("mnemosyne_") for n in review_whitelist)
+    allowed_msg = (
+        "skill_view/skills_list/read_file/search_files to read, "
+        "skill_manage(action='patch'|...) to change skills"
+        + (" and mnemosyne_* for durable memory" if any(n.startswith("mnemosyne_") for n in review_whitelist) else "")
+        + (" and memory for notes (add only)" if "memory" in review_whitelist else "")
+    )
+    memory_phrase_prompt = "memory and skill " if memory_allowed else "skill "
     set_thread_tool_whitelist(
         review_whitelist,
         deny_msg_fmt=(
             "Background review denied non-whitelisted tool: "
-            "{tool_name}. Allowed here: skill_view/skills_list/read_file/search_files to read, "
-            "skill_manage(action='patch'|...) to change skills"
-            + memory_phrase_deny + "." + deny_extra + " Do not retry {tool_name}."
+            "{tool_name}. Allowed here: " + allowed_msg + "." + deny_extra + " Do not retry {tool_name}."
         ),
     )
     with suppress(Exception):
@@ -1333,13 +1581,17 @@ def _run_review_fork(
     try:
         if review_run is None or review_run.begin_request(st.review_agent):
             # Routed -> digest (cache cold anyway); same model -> full snapshot (warm cache reads).
-            st.review_agent.run_conversation(
+            result = st.review_agent.run_conversation(
                 user_message=(
                     prompt + "\n\nYou can only call " + memory_phrase_prompt +
                     "management tools. Other tools will be denied "
                     "at runtime — do not attempt them." + prompt_extra
+                    + _REVIEW_SUMMARY_INSTRUCTION
                 ),
                 conversation_history=_digest_history(messages_snapshot) if _routed else messages_snapshot,
+            )
+            st.review_final_response = (
+                str(result.get("final_response") or "") if isinstance(result, dict) else ""
             )
     finally:
         clear_thread_tool_whitelist()
@@ -1358,12 +1610,34 @@ def _run_review_fork(
     st.review_agent = None
 
 
-def _publish_review_summary(agent: Any, actions: list[str]) -> None:
+def _deliver_review_summary(callback: Callable[..., Any], message: str, detail: str) -> None:
+    """Deliver the optional detail to callbacks that declare it; older callbacks get one arg."""
+    if detail:
+        try:
+            callback_signature = signature(callback)
+        except (TypeError, ValueError):
+            pass
+        else:
+            try:
+                callback_signature.bind(message, detail=detail)
+            except TypeError:
+                pass
+            else:
+                callback(message, detail=detail)
+                return
+    callback(message)
+
+
+def _publish_review_summary(agent: Any, actions: list[str], detail: str = "") -> None:
     summary = " · ".join(dict.fromkeys(actions))
     agent._safe_print(t("display.review.summary_cli", summary=summary))
     if agent.background_review_callback:
         with suppress(Exception):
-            agent.background_review_callback(t("display.review.summary_callback", summary=summary))
+            _deliver_review_summary(
+                agent.background_review_callback,
+                t("display.review.summary_callback", summary=summary),
+                detail,
+            )
 
 
 def _run_review_in_thread(
@@ -1439,7 +1713,10 @@ def _run_review_in_thread(
             actions = []
         _log_review_completion(st.review_usage, _classify_review_result(actions))
         if actions:
-            _publish_review_summary(agent, actions)
+            detail = _review_detail_text(
+                st.review_final_response, st.review_messages, messages_snapshot
+            )
+            _publish_review_summary(agent, actions, detail)
     except Exception as e:
         logger.warning("Background memory/skill review failed: %s", e)
         if st.review_usage:
@@ -1485,6 +1762,14 @@ def spawn_background_review_thread(
     # Per-agent overrides (agent._MEMORY_REVIEW_PROMPT etc.) keep working.
     name = _PROMPT_NAME_BY_SCOPE[(review_memory, review_skills)]
     prompt = getattr(agent, name, globals()[name])
+    if review_memory and _external_memory_manager(agent) is not None:
+        # Replace the legacy routing, never append to it: two destinations in one prompt is
+        # what sent a durable environment fact back to MEMORY.md. Per-agent prompt overrides
+        # that lack the shared block still get the provider guidance appended.
+        if _MEMORY_ROUTING_BLOCK in prompt:
+            prompt = prompt.replace(_MEMORY_ROUTING_BLOCK, _EXTERNAL_MEMORY_REVIEW_BLOCK)
+        else:
+            prompt = prompt + "\n\n" + _EXTERNAL_MEMORY_REVIEW_BLOCK
     if focus := (focus or "").strip():
         prompt = (
             f"{prompt}\n\nThe user explicitly requested this review with the following "

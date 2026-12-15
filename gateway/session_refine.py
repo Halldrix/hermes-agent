@@ -57,10 +57,13 @@ async def refine_local_session(runner, source, focus):
     holder = [None]
     loop = asyncio.get_running_loop()
 
-    def publish(message):
+    def publish(message, *, detail=""):
         current = authority.sessions.get(ref.session_id)
         if current is not None:
-            current.event_stream.publish(ref.session_id, {'text': str(message)}, event_type='review.summary')
+            payload = {'text': str(message)}
+            if detail:
+                payload['detail'] = str(detail)
+            current.event_stream.publish(ref.session_id, payload, event_type='review.summary')
 
     def body():
         try:

@@ -3151,6 +3151,23 @@ def apply_pending_steer_to_tool_results(agent, messages: list, num_tool_msgs: in
     )
 
 
+def apply_pending_notice_to_tool_results(agent, messages: list, num_tool_msgs: int) -> None:
+    """Persist a pending machine notice as its own user row after the batch tail."""
+    from agent.interrupt_control import requeue_drained_notice
+    from agent.prompt_builder import notice_user_row
+    if num_tool_msgs <= 0 or not messages:
+        return
+    text = agent._drain_pending_notices()
+    if not text:
+        return
+    tail = range(len(messages) - 1, max(len(messages) - num_tool_msgs - 1, -1), -1)
+    target = next((messages[j] for j in tail if isinstance(messages[j], dict) and messages[j].get("role") == "tool"), None)
+    if target is None:
+        requeue_drained_notice(agent, text)
+        return
+    messages.append(notice_user_row(text))
+
+
 def _shutdown_socket(sock: Any) -> None:
     """``shutdown(SHUT_RDWR)`` WITHOUT closing the FD. ``close()`` from a non-owner thread is
     unsafe: the SSL BIO caches the raw FD, the kernel recycles it, and a flushed TLS record lands

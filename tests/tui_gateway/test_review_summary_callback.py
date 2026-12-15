@@ -105,6 +105,21 @@ def test_init_session_attaches_background_review_callback(server, monkeypatch):
         "text": "💾 Self-improvement review: Skill 'hermes-release' patched"
     }
 
+    # The Desktop detail channel is optional metadata on the same event.
+    captured_emits.clear()
+    cb(
+        "💾 Self-improvement review: Skill 'hermes-release' patched",
+        detail="📝 Skill 'hermes-release' patched: old → new",
+    )
+    matched = [e for e in captured_emits if e[0] == "review.summary"]
+    assert len(matched) == 1, captured_emits
+    _event, sid, payload = matched[0]
+    assert sid == "sid-abc"
+    assert payload == {
+        "text": "💾 Self-improvement review: Skill 'hermes-release' patched",
+        "detail": "📝 Skill 'hermes-release' patched: old → new",
+    }
+
 
     # If we got here, _init_session swallowed the AttributeError gracefully.
 

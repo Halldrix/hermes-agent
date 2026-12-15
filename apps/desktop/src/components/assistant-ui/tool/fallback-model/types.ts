@@ -46,6 +46,8 @@ export interface ToolView {
   icon?: string
   imageUrl?: string
   inlineDiff: string
+  /** MCP App declared by this tool's server: mount instead of the JSON detail. */
+  mcpApp?: { server: string; tool: string; resourceUri: string; mimeType: string }
   previewTarget?: string
   /** Set for tools whose output naturally contains ANSI escape codes
    *  (terminal/execute_code) so the renderer knows to run them through

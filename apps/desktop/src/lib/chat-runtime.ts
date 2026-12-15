@@ -570,7 +570,8 @@ export function toRuntimeMessage(message: ChatMessage): ThreadMessage {
           ...(message.asyncResultKind ? { asyncResultKind: message.asyncResultKind } : {}),
           ...pluginCardMeta(message),
           ...contentRefusedMeta(message),
-          ...failedTurnRetryMeta(message)
+          ...failedTurnRetryMeta(message),
+          ...(message.reviewDetail ? { reviewDetail: message.reviewDetail } : {}),
         }
       }
     } as ThreadMessage

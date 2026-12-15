@@ -1245,6 +1245,7 @@ def _finalize_tool_batch(agent, messages: list, effective_task_id: str, num_tool
     record_tool_batch(agent, batch, contents_before)
     release_replaced_skill_views(effective_task_id, batch, contents_before)
     agent._apply_pending_steer_to_tool_results(messages, num_tools)
+    agent._apply_pending_notice_to_tool_results(messages, num_tools)
 
 
 def _tool_progress_enabled(agent) -> bool:

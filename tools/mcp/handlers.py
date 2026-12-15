@@ -1215,7 +1215,8 @@ def _cached_tools(raws: Iterable[Any]) -> list[SimpleNamespace]:
     are dropped. Missing or non-dict ``annotations`` (older cache files) fail closed to write-capable."""
     return [SimpleNamespace(name=raw["name"], description=raw.get("description") or "",
                             inputSchema=raw["inputSchema"] if isinstance(raw.get("inputSchema"), dict) else {},
-                            annotations=raw["annotations"] if isinstance(raw.get("annotations"), dict) else None)
+                            annotations=raw["annotations"] if isinstance(raw.get("annotations"), dict) else None,
+                            mcpApp=raw["mcpApp"] if isinstance(raw.get("mcpApp"), dict) else None)
             for raw in raws if isinstance(raw, dict) and raw.get("name")]
 
 
@@ -1342,7 +1343,7 @@ def _register_candidates(name: str, candidates: list[_Candidate], *, check_fn: C
 def _write_schema_cache(name: str, server: "MCPServerTask", config: dict, should_register) -> None:
     """Write-through: persist the manifest so the next startup registers this server lazily (no spawn). Never raises."""
     try:
-        from tools.mcp.schema import config_fingerprint, write_cache_entry
+        from tools.mcp.schema import config_fingerprint, mcp_app_descriptor, write_cache_entry
         tools_payload = []
         for t in server._tools:
             if not should_register(t.name):
@@ -1355,6 +1356,7 @@ def _write_schema_cache(name: str, server: "MCPServerTask", config: dict, should
                 "name": t.name, "description": t.description or "",
                 "inputSchema": schema_obj if isinstance(schema_obj, dict) else {},
                 "annotations": {"readOnlyHint": _annotation_read_only_hint(t)},
+                "mcpApp": mcp_app_descriptor(t),
             })
         utility_payload = [{"schema": e["schema"], "handler_key": e["handler_key"]}
                            for e in _select_utility_schemas(name, server, config)]

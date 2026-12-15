@@ -31,6 +31,7 @@ const COMPARED_FIELDS = [
   'asyncResult',
   'asyncResultKind',
   'pluginCard',
+  'reviewDetail',
   'id',
   'role',
   'pending',
