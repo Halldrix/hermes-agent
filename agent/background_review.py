@@ -861,8 +861,16 @@ def summarize_background_review_actions(
         except (json.JSONDecodeError, TypeError):
             continue
         # Wrapper MCP servers may return a top-level list/scalar; only dict payloads carry
-        # ``success``/``_change``.
-        if not isinstance(data, dict) or not data.get("success"):
+        # ``success``/``_change``. External memory providers speak ``status`` instead
+        # (e.g. Mnemosyne ``stored``/``set``/``updated``); accept those write successes
+        # too, but never ``filtered``/``error``/``not_found`` or a bare read (``ok``).
+        if not isinstance(data, dict):
+            continue
+        provider_ok = data.get("status") in (
+            "stored", "stored_shared", "existing_shared", "set", "updated",
+            "invalidated", "deleted", "ended", "linked", "written", "done",
+        )
+        if not data.get("success") and not provider_ok:
             continue
         actions.extend(_action_lines(data, call_details.get(tcid) or {}, verbose))
     return actions

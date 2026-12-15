@@ -338,3 +338,54 @@ def test_review_fork_prefers_task_chain_over_parent_chain():
     assert agent._fallback_chain[0]["model"] == "parent-model"
 
 
+def _review_messages(tool_name, payload):
+    import json
+
+    return [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": tool_name,
+                        "arguments": json.dumps({"content": "a durable fact"}),
+                    },
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": json.dumps(payload)},
+    ]
+
+
+def test_provider_status_stored_classifies_as_memory():
+    """Mnemosyne ``remember`` speaks ``status`` — the review summary must hear it.
+
+    Regression: the provider returns ``{"status": "stored", ...}`` with no
+    ``success`` key, so the summary filtered it out and every provider-backed
+    review logged ``result=none`` even when it had written memory.
+    """
+    from agent.background_review import (
+        _classify_review_result,
+        summarize_background_review_actions,
+    )
+
+    stored = _review_messages(
+        "mnemosyne_remember",
+        {"status": "stored", "memory_id": "abc123", "content_preview": "a durable fact"},
+    )
+    actions = summarize_background_review_actions(stored, [], notification_mode="on")
+    assert actions == ["Memory updated"]
+    assert _classify_review_result(actions) == "memory"
+
+    # A rejected/filtered write is not a memory action.
+    filtered = _review_messages("mnemosyne_remember", {"status": "filtered"})
+    assert summarize_background_review_actions(filtered, [], notification_mode="on") == []
+    assert _classify_review_result([]) == "none"
+
+    # A read (``status: ok``) must not count as a write either.
+    read = _review_messages("mnemosyne_recall", {"status": "ok", "results": []})
+    assert summarize_background_review_actions(read, [], notification_mode="on") == []
+
+
