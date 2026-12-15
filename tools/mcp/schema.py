@@ -201,8 +201,10 @@ def mcp_app_descriptor(tool: Any) -> dict[str, str] | None:
 def mcp_app_for_registered_tool(registry_name: str) -> dict[str, Any] | None:
     """Presentation descriptor for a completed tool call, resolved the way the
     live tools list is: provenance (``tool_server_names``) names the raw
-    server, the session's tools carry the declaration. Never raises — a
-    presentation hint must not break the tool-complete event it rides on.
+    server, the session's tools carry the declaration. Lazy servers have no
+    live session yet, so the schema cache (which persists ``mcpApp`` at
+    write-through) is the fallback source. Never raises — a presentation hint
+    must not break the tool-complete event it rides on.
     """
     try:
         from tools.mcp.models import _resolve_server_key
@@ -229,6 +231,23 @@ def mcp_app_for_registered_tool(registry_name: str) -> dict[str, Any] | None:
                 return None
             return {"server": server_name, "tool": str(getattr(tool, "name", "")),
                     "resourceUri": descriptor["resourceUri"], "mimeType": descriptor["mimeType"]}
+        # No live session (lazy registration): the on-disk schema cache carries
+        # the descriptor persisted at write-through. Without this, lazy tools
+        # never emit mcp_app and the Desktop correctly falls back to JSON.
+        with _cache_lock:
+            entry = _load_all().get(server_name)
+        if isinstance(entry, dict):
+            for raw in entry.get("tools") or []:
+                if not isinstance(raw, dict) or not raw.get("name"):
+                    continue
+                if mcp_prefixed_tool_name(server_name, str(raw["name"])) != registry_name:
+                    continue
+                cached = raw.get("mcpApp")
+                if isinstance(cached, dict) and isinstance(cached.get("resourceUri"), str) and cached["resourceUri"].strip():
+                    return {"server": server_name, "tool": str(raw["name"]),
+                            "resourceUri": cached["resourceUri"].strip(),
+                            "mimeType": cached.get("mimeType") or _MCP_APP_MIME}
+                return None
         return None
     except Exception:
         logger.debug("MCP App descriptor resolution failed for %r", registry_name, exc_info=True)
