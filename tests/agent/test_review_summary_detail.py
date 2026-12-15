@@ -35,10 +35,10 @@ def test_detail_recovers_the_patch_fragments_from_the_operation_arguments():
     assert '"old text" → "new text"' in detail
 
 
-def test_detail_is_capped_to_300_code_points():
+def test_detail_is_capped_to_4000_code_points():
     operations = [
         {"action": "patch", "name": f"demo-{index}", "old_string": "a" * 80, "new_string": "b" * 80}
-        for index in range(8)
+        for index in range(40)
     ]
     results = [
         {"name": operation["name"], "action": "patch", "success": True}
@@ -56,7 +56,7 @@ def test_detail_is_capped_to_300_code_points():
         })},
     ]
     detail = _review_summary_detail(messages, [])
-    assert len(detail) == 300
+    assert len(detail) == 4000
     assert detail.endswith("…")
 
 
@@ -97,9 +97,9 @@ def test_summary_text_rejects_empty_or_missing_marker():
     assert _review_summary_text("Nothing to save.") == ""
 
 
-def test_summary_text_caps_to_300_code_points():
-    summary = _review_summary_text("SUMMARY: " + "á" * 350)
-    assert len(summary) == 300
+def test_summary_text_caps_to_4000_code_points():
+    summary = _review_summary_text("SUMMARY: " + "á" * 4500)
+    assert len(summary) == 4000
     assert summary.endswith("…")
 
 

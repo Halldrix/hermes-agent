@@ -657,7 +657,9 @@ _COMBINED_REVIEW_PROMPT = (
 )
 
 
-REVIEW_SUMMARY_DETAIL_LIMIT = 300
+REVIEW_SUMMARY_DETAIL_LIMIT = 4000
+# The /review row shows the FULL saved Mnemosyne payload (content + fields), so
+# the cap must fit a real memory instead of truncating it mid-sentence.
 
 _REVIEW_SUMMARY_INSTRUCTION = (
     "\n\nWhen you finish, output exactly one final line:\n"
@@ -677,6 +679,62 @@ _MEMORY_OP_FORMATS: dict[str, tuple[str, str, int]] = {
     "add": ("➕", "content", 120), "replace": ("✏️", "content", 120), "patch": ("✏️", "content", 120),
     "remove": ("➖", "old_text", 60)
 }
+
+
+# External-provider write status -> (glyph, content field in the recorded call args).
+_PROVIDER_STATUS_GLYPHS: dict[str, str] = {
+    "stored": "➕", "stored_shared": "➕", "existing_shared": "➕", "set": "➕",
+    "updated": "✏️", "invalidated": "➖", "deleted": "➖", "linked": "➕",
+    "ended": "➕", "written": "➕", "done": "✅",
+}
+#Mnemosyne call-arg fields worth surfacing in the review detail, in display order.
+_PROVIDER_DETAIL_FIELDS = (
+    "title", "importance", "confidence", "tags", "scope", "source", "veracity",
+    "valid_until", "category", "name", "due_at", "outcome", "relationship",
+    "memory_id", "replacement_id", "operations",
+)
+
+
+def _provider_status_line(label: str, data: dict, detail: dict) -> Optional[str]:
+    """Verbose detail line for one external-provider memory write, or ``None``.
+
+    Shows the FULL saved content (from the recorded tool-call arguments — the
+    provider's own result only carries a 100-char preview) plus every other
+    Mnemosyne field the call supplied, so the /review row says what was actually
+    stored. ``None`` (no content, no fields) keeps the generic updated line.
+    """
+    glyph = _PROVIDER_STATUS_GLYPHS.get(str(data.get("status") or ""))
+    if glyph is None:
+        return None
+    content = str(detail.get("content") or data.get("content_preview") or data.get("body_preview") or "")
+    if not content:
+        content = str(detail.get("body") or data.get("body_preview") or "")
+    extras: list[str] = []
+    for field in _PROVIDER_DETAIL_FIELDS:
+        value = detail.get(field)
+        if value is None or value == "" or value == [] or value == {}:
+            continue
+        if isinstance(value, (list, tuple)):
+            rendered = ", ".join(str(v) for v in value)
+        elif isinstance(value, dict):
+            rendered = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        else:
+            rendered = str(value)
+        if rendered:
+            extras.append(f"{field}={rendered}")
+    # Result-side ids the call didn't carry (e.g. the new memory_id on remember).
+    for field in ("memory_id", "experience_id", "foresight_id", "triple_id", "id", "pending_id"):
+        value = data.get(field)
+        if value and all(not e.startswith(f"{field}=") for e in extras):
+            extras.append(f"{field}={value}")
+    if not content and not extras:
+        return None
+    flat = " ".join(content.split()) if content else ""
+    line = t("display.review.memory_op_line", label=label, glyph=glyph, preview=flat) if flat else ""
+    if extras:
+        suffix = "; ".join(extras)
+        line = f"{line} ({suffix})" if line else f"{label} {glyph} ({suffix})"
+    return line or None
 
 
 def _memory_op_line(label: str, action: str, fields: dict[str, str]) -> Optional[str]:
@@ -749,6 +807,20 @@ def _collect_review_call_details(review_messages: list[dict]) -> tuple[set, dict
             call_details[tcid] = {
                 "tool": fn_name, "operations": args.get("operations") or [],
                 **{k: args.get(k, default) for k, default in _CALL_DETAIL_DEFAULTS},
+                # Provider (Mnemosyne) call args: full content + every field the
+                # verbose detail surfaces. Kept verbatim (minus secrets) so the
+                # /review row can show ALL data of what was saved, not a preview.
+                **{
+                    k: args[k]
+                    for k in (
+                        "body", "title", "importance", "confidence", "tags", "scope",
+                        "source", "veracity", "valid_until", "extract_entities",
+                        "extract", "metadata", "category", "name", "due_at",
+                        "outcome", "relationship", "memory_id", "replacement_id",
+                        "task", "solution", "search_keys", "boundary_envs",
+                    )
+                    if args.get(k) is not None
+                },
             }
     return all_tool_call_ids, call_details
 
@@ -789,8 +861,15 @@ def _action_lines(data: dict, detail: dict, verbose: bool) -> list[str]:
     target = data.get("target", "") or detail.get("target", "")
     is_skill = detail.get("tool") == "skill_manage"
     if is_provider:
-        # External provider writes: provider tool results carry a status, not a legacy message,
-        # so the summary line is the generic provider-memory one.
+        # External provider writes: provider tool results carry a status, not a legacy message.
+        # Verbose detail (the /review row) shows what was actually saved, from the result's
+        # preview when present else the recorded call arguments; without a usable preview it
+        # keeps the generic provider-memory line.
+        if verbose:
+            if line := _provider_status_line(t("display.review.label.memory"), data, detail):
+                return [line]
+            lines = _verbose_memory_lines(t("display.review.label.memory"), detail)
+            return lines[:1] if lines else [t("display.review.label_updated", label=t("display.review.label.memory"))]
         return [t("display.review.label_updated", label=t("display.review.label.memory"))]
     if is_skill and "results" in data:
         # The requested operations are not evidence of applied writes (approval
