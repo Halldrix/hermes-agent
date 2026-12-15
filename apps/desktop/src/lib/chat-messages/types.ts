@@ -114,6 +114,8 @@ export type GatewayEventPayload = {
   percent?: number | null
   args?: unknown
   arguments?: unknown
+  /** MCP App declaration on tool.complete (gateway/run_turn_progress.py). */
+  mcp_app?: { server: string; tool: string; resourceUri: string; mimeType: string }
   context?: string
   input?: unknown
   labels?: ToolLabel[]

@@ -172,6 +172,64 @@ _MCP_TOOL_NAME_MAX_LENGTH = 64
 _MCP_TOOL_NAME_HASH_LENGTH = 8
 _clamped_names_warned: set[str] = set()
 
+_MCP_APP_MIME = "text/html;profile=mcp-app"
+_MCP_APP_URI_KEYS = ("ui/resourceUri", "openai/outputTemplate")
+
+
+def mcp_app_descriptor(tool: Any) -> dict[str, str] | None:
+    """The MCP App a tool declares, from its ``_meta`` — or None.
+
+    Accepts SDK Tool objects and plain dicts alike (cache stand-ins): account
+    for both the live object and rows rebuilt from the schema cache.
+    """
+    meta = mcp_field(tool, "meta", "_meta") if not isinstance(tool, dict) else tool.get("_meta", tool.get("meta"))
+    if not isinstance(meta, dict):
+        return None
+    for key in _MCP_APP_URI_KEYS:
+        uri = meta.get(key)
+        if isinstance(uri, str) and uri.strip():
+            return {"resourceUri": uri.strip(), "mimeType": _MCP_APP_MIME}
+    return None
+
+
+def mcp_app_for_registered_tool(registry_name: str) -> dict[str, Any] | None:
+    """Presentation descriptor for a completed tool call, resolved the way the
+    live tools list is: provenance (``_mcp_tool_server_names``) names the raw
+    server, the session's tools carry the declaration. Never raises — a
+    presentation hint must not break the tool-complete event it rides on.
+    """
+    try:
+        from tools.mcp_tool_common import _core
+        from tools.mcp_tool_scope import _resolve_server_key
+        with _core._lock:
+            server_name = _core._mcp_tool_server_names.get(registry_name)
+            if not server_name:
+                return None
+            key = _resolve_server_key(server_name)
+            server = _core._servers.get(key)
+            tools = list(getattr(server, "_tools", None) or ()) if server is not None else []
+            # Lazy (schema-cache) servers have no live session yet: the cache
+            # stand-ins carry the descriptor persisted at write-through.
+            if not tools and server is None:
+                tools = list(getattr(_core._servers.get(key), "_tools", None) or ())
+        for tool in tools:
+            if mcp_prefixed_tool_name(server_name, str(getattr(tool, "name", "") or "")) != registry_name:
+                continue
+            descriptor = mcp_app_descriptor(tool)
+            if descriptor is None and isinstance(getattr(tool, "mcpApp", None), dict):
+                descriptor = {"resourceUri": tool.mcpApp.get("resourceUri", ""),
+                              "mimeType": tool.mcpApp.get("mimeType", _MCP_APP_MIME)}
+                if not descriptor["resourceUri"]:
+                    return None
+            if descriptor is None:
+                return None
+            return {"server": server_name, "tool": str(getattr(tool, "name", "")),
+                    "resourceUri": descriptor["resourceUri"], "mimeType": descriptor["mimeType"]}
+        return None
+    except Exception:
+        logger.debug("MCP App descriptor resolution failed for %r", registry_name, exc_info=True)
+        return None
+
 
 def mcp_prefixed_tool_name(server_name: str, tool_name: str) -> str:
     """Registry/wire name: ``mcp__<sanitizedServer>__<sanitizedTool>``, clamped to 64 chars with a

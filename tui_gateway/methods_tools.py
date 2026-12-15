@@ -1611,6 +1611,41 @@ def _(rid, params: dict) -> dict:
     return _ok(rid, {"ok": True, "removed": True})
 
 
+@_scoped_rpc("mcp.apps.fetch_resource", required=(("name", _stripped), ("uri", _stripped)))
+def _(rid, params: dict) -> dict:
+    """``{uri, mimeType, html}`` for one announced app resource of ``name``.
+
+    The renderer never fetches an MCP server directly: App HTML is read through
+    the owning server's live session (announced-URI validation + size cap in
+    ``tools.mcp_apps``).
+    """
+    from tools.mcp_apps import AppResourceError, fetch_app_resource
+
+    try:
+        return _ok(rid, fetch_app_resource(_str_arg(params, "name"), _str_arg(params, "uri")))
+    except AppResourceError as exc:
+        return _err(rid, 4064 if exc.code == "not_found" else 5024, f"{exc.code}: {exc.message}")
+    except Exception as exc:
+        return _err(rid, 5024, f"server_unavailable: {exc}")
+
+
+@_scoped_rpc("mcp.apps.call_tool", required=(("name", _stripped), ("tool", _stripped)))
+def _(rid, params: dict) -> dict:
+    """Relay one app-originated call through the trust gate on ``name``'s session."""
+    from tools.mcp_apps import AppRelayError, relay_app_tool_call
+
+    arguments = params.get("arguments")
+    if not isinstance(arguments, dict):
+        arguments = {}
+    try:
+        return _ok(rid, {"result": relay_app_tool_call(
+            _str_arg(params, "name"), _str_arg(params, "tool"), arguments)})
+    except AppRelayError as exc:
+        return _err(rid, 5024, f"relay_refused: {exc}")
+    except Exception as exc:
+        return _err(rid, 5024, f"server_unavailable: {exc}")
+
+
 @_mcp_rpc("oauth.start")
 def _(rid, params: dict) -> dict:
     """Begin a session-backed OAuth flow → ``{ok, session_id, auth_url, flow: "pkce"}``; the client

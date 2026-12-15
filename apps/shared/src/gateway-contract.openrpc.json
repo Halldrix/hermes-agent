@@ -1807,6 +1807,42 @@
       }
     },
     {
+      "name": "mcp.apps.call_tool",
+      "summary": "Relay one MCP App tool call through the trust gate on the server's live session.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/McpAppsCallToolParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpAppsCallToolResult"
+        }
+      }
+    },
+    {
+      "name": "mcp.apps.fetch_resource",
+      "summary": "Read one announced MCP App resource through the server's live session (10 MB cap).",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/McpAppsFetchResourceParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpAppsFetchResourceResult"
+        }
+      }
+    },
+    {
       "name": "mcp.catalog",
       "summary": "Curated MCP presets with per-profile installed/enabled state and the env keys each needs.",
       "params": [
@@ -23353,6 +23389,123 @@
           }
         },
         "title": "MachineInfo",
+        "type": "object"
+      },
+      "McpAppsCallToolParams": {
+        "additionalProperties": false,
+        "description": "One app-originated call: raw server tool name + its arguments object.",
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "arguments": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Arguments"
+          }
+        },
+        "required": [
+          "name",
+          "tool"
+        ],
+        "title": "McpAppsCallToolParams",
+        "type": "object"
+      },
+      "McpAppsCallToolResult": {
+        "additionalProperties": false,
+        "description": "The CallToolResult as the server returned it (content/structuredContent/_meta).",
+        "properties": {
+          "result": {
+            "additionalProperties": true,
+            "title": "Result",
+            "type": "object"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "McpAppsCallToolResult",
+        "type": "object"
+      },
+      "McpAppsFetchResourceParams": {
+        "additionalProperties": false,
+        "description": "One resource URI the server must have announced (validated again server-side).",
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "uri"
+        ],
+        "title": "McpAppsFetchResourceParams",
+        "type": "object"
+      },
+      "McpAppsFetchResourceResult": {
+        "additionalProperties": false,
+        "properties": {
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          },
+          "mimeType": {
+            "title": "Mimetype",
+            "type": "string"
+          },
+          "html": {
+            "title": "Html",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uri",
+          "mimeType",
+          "html"
+        ],
+        "title": "McpAppsFetchResourceResult",
         "type": "object"
       },
       "McpCatalogEntry": {

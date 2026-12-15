@@ -4459,6 +4459,28 @@ export interface McpProbeTool {
   name: string
   description: string
 }
+/** One resource URI the server must have announced (validated again server-side). */
+export interface McpAppsFetchResourceParams {
+  profile?: string | null
+  name: string
+  uri: string
+}
+export interface McpAppsFetchResourceResult {
+  uri: string
+  mimeType: string
+  html: string
+}
+/** One app-originated call: raw server tool name + its arguments object. */
+export interface McpAppsCallToolParams {
+  profile?: string | null
+  name: string
+  tool: string
+  arguments?: Record<string, unknown> | null
+}
+/** The CallToolResult as the server returned it (content/structuredContent/_meta). */
+export interface McpAppsCallToolResult {
+  result: Record<string, unknown>
+}
 export interface McpServersRemoveResult {
   ok: boolean
   removed: boolean
@@ -6550,6 +6572,10 @@ export interface RpcMethods {
   'llm.oneshot': { params: LlmOneshotParams; result: LlmOneshotResult }
   /** Facts about the machine running this backend and its OS account, for the desktop first run. */
   'machine.facts': { params: Params; result: MachineFactsResult }
+  /** Relay one MCP App tool call through the trust gate on the server's live session. */
+  'mcp.apps.call_tool': { params: McpAppsCallToolParams; result: McpAppsCallToolResult }
+  /** Read one announced MCP App resource through the server's live session (10 MB cap). */
+  'mcp.apps.fetch_resource': { params: McpAppsFetchResourceParams; result: McpAppsFetchResourceResult }
   /** Curated MCP presets with per-profile installed/enabled state and the env keys each needs. */
   'mcp.catalog': { params: ProfileParams; result: McpCatalogResult }
   /** Add a server to the profile's config from a catalog preset and/or an explicit config. */
@@ -6977,6 +7003,8 @@ export const RPC_METHODS = [
   'learning.frames',
   'llm.oneshot',
   'machine.facts',
+  'mcp.apps.call_tool',
+  'mcp.apps.fetch_resource',
   'mcp.catalog',
   'mcp.servers.add',
   'mcp.servers.list',

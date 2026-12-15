@@ -324,6 +324,7 @@ function toolResultMetadata(
     ...(payload?.message !== undefined ? { message: payload.message } : {}),
     ...(payload?.preview !== undefined ? { preview: payload.preview } : {}),
     ...(payload?.duration_s !== undefined ? { duration_s: payload.duration_s } : {}),
+    ...(payload?.mcp_app !== undefined ? { mcp_app: payload.mcp_app } : {}),
     ...carryTodos(payload, prevResult, prevArgs),
     ...(payload?.error !== undefined ? { error: payload.error } : {})
   }
