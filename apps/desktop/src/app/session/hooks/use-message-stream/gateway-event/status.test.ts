@@ -337,12 +337,12 @@ describe('credits notice shared across sessions', () => {
 })
 
 describe('review.summary detail', () => {
-  it('stores a 300-code-point on-demand detail on the local system row', () => {
+  it('stores the full on-demand detail (cap 4000) on the local system row', () => {
     const updateSessionState = vi.fn()
     const base = errorContext('').ctx
 
     const payload = {
-      detail: 'x'.repeat(350),
+      detail: 'x'.repeat(4500),
       text: "💾 Self-improvement review: Skill 'demo' patched"
     } as GatewayEventContext['payload']
 
@@ -359,6 +359,46 @@ describe('review.summary detail', () => {
     const state = update({ messages: [] })
     expect(sessionId).toBe('sess-1')
     expect(state.messages[0].parts[0].text).toBe("review:Self-improvement review: Skill 'demo' patched")
-    expect(state.messages[0].reviewDetail).toHaveLength(300)
+    expect(state.messages[0].reviewDetail).toHaveLength(4000)
+  })
+
+  it('draws one row per review event, however many copies of that frame arrive', () => {
+    const updateSessionState = vi.fn()
+    const base = errorContext('').ctx
+    const payload = {
+      text: '💾 Self-improvement review: Memory updated'
+    } as GatewayEventContext['payload']
+    const frame = { replay_epoch: 'epoch-a', seq: 41 }
+
+    const emit = (extra: object) => {
+      const ctx = {
+        ...base,
+        deps: { ...base.deps, updateSessionState },
+        event: { payload, session_id: 'sess-1', type: 'review.summary', ...extra },
+        payload
+      } as GatewayEventContext
+
+      expect(handleStatusEvent(ctx)).toBe(true)
+    }
+
+    emit(frame)
+    // Another socket's late replay of the same frame, then a reconnect replay.
+    emit(frame)
+    emit({ ...frame, replayed: true })
+
+    // Apply every queued updater to one evolving state, the way the store does.
+    let state: { messages: unknown[] } = { messages: [] }
+    for (const [, update] of updateSessionState.mock.calls) {
+      state = update(state)
+    }
+
+    expect(state.messages).toHaveLength(1)
+    expect((state.messages[0] as { id: string }).id).not.toContain(':')
+
+    // A later review with identical text is its own event and keeps its own row.
+    emit({ replay_epoch: 'epoch-a', seq: 57 })
+    const [, lastUpdate] = updateSessionState.mock.calls.at(-1)!
+    state = lastUpdate(state)
+    expect(state.messages).toHaveLength(2)
   })
 })
