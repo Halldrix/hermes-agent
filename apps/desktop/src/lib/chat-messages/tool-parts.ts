@@ -1121,8 +1121,28 @@ export function toolPartFromStoredCall(
 function storedToolResultMetadata(toolMessage: SessionMessage): ToolResultMetadata | undefined {
   const display = parseMaybeJsonObject(toolMessage.display_metadata)
   const metadata = parseMaybeJsonObject(display.tool_result_metadata)
+  const out: ToolResultMetadata = {}
 
-  return typeof metadata.inline_diff === 'string' ? { inline_diff: metadata.inline_diff } : undefined
+  if (typeof metadata.inline_diff === 'string') {
+    out.inline_diff = metadata.inline_diff
+  }
+
+  const mcpApp = parseMaybeJsonObject(metadata.mcp_app)
+  if (
+    typeof mcpApp.server === 'string' && mcpApp.server &&
+    typeof mcpApp.tool === 'string' && mcpApp.tool &&
+    typeof mcpApp.resourceUri === 'string' && mcpApp.resourceUri &&
+    typeof mcpApp.mimeType === 'string' && mcpApp.mimeType
+  ) {
+    out.mcp_app = {
+      server: mcpApp.server,
+      tool: mcpApp.tool,
+      resourceUri: mcpApp.resourceUri,
+      mimeType: mcpApp.mimeType
+    }
+  }
+
+  return Object.keys(out).length ? out : undefined
 }
 
 function storedToolPreviewFields(toolMessage: SessionMessage): {

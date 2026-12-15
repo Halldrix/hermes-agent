@@ -326,6 +326,17 @@ def _prepare_tool_result_metadata(sid: str, tool_call_id: str, name: str, args: 
         rendered: list[str] = []
         if render_edit_diff_with_delta(name, result, function_args=args, snapshot=snapshot, print_fn=rendered.append):
             metadata["inline_diff"] = "\n".join(rendered)
+    # MCP App hint (durable sidecar + live event): only for MCP tool results that
+    # carry structured fields; a presentational descriptor must never break the append.
+    if isinstance(name, str) and name.startswith("mcp__"):
+        try:
+            parsed = json.loads(result) if isinstance(result, str) else result
+            if isinstance(parsed, dict) and ("_meta" in parsed or "structuredContent" in parsed):
+                from tools.mcp.schema import mcp_app_for_registered_tool
+                if descriptor := mcp_app_for_registered_tool(name):
+                    metadata["mcp_app"] = descriptor
+        except Exception:
+            pass
     if session is not None:
         session.setdefault("tool_result_metadata", {})[tool_call_id] = metadata
     return {"tool_result_metadata": metadata} if metadata else {}
@@ -371,7 +382,7 @@ def _on_tool_complete(sid: str, tool_call_id: str, name: str, args: dict, result
         if session is not None:
             _cache_todo_state(session, todo_state)
     from agent.display import is_neutral_failure
-    if (_tool_progress_enabled(sid) or payload.get("inline_diff") or _tool_lifecycle_required_for_ui(name)
+    if (_tool_progress_enabled(sid) or payload.get("inline_diff") or payload.get("mcp_app") or _tool_lifecycle_required_for_ui(name)
             or is_todo_tool_name(name) or _connector_tool_lifecycle(name, args)
             or (_tool_result_needs_user(result) and not is_neutral_failure(name, result))):
         _emit_tool_lifecycle("tool.complete", sid, name, args, payload)

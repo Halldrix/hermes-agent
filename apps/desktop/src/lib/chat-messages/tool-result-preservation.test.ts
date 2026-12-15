@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { buildToolView } from '@/components/assistant-ui/tool/fallback-model'
 import { toRuntimeMessage } from '@/lib/chat-runtime'
 
-import { upsertToolPart } from './tool-parts'
+import { applyStoredToolResultToParts, storedToolMessagePart, upsertToolPart } from './tool-parts'
 import type { ChatMessagePart } from './types'
 
 describe('live tool result evidence', () => {
@@ -85,5 +85,45 @@ describe('live tool result evidence', () => {
     expect(buildToolView(missing, '').status).toBe('warning')
     expect(empty.result).toBe('')
     expect(buildToolView(empty, '').status).toBe('success')
+  })
+
+  it('rehydrates the MCP App descriptor from stored tool metadata', () => {
+    const mcpApp = {
+      server: 'flint',
+      tool: 'show',
+      resourceUri: 'ui://flint-chart/view.html',
+      mimeType: 'text/html;profile=mcp-app'
+    }
+    const stored = {
+      role: 'tool',
+      tool_call_id: 'call-mcp',
+      tool_name: 'mcp__flint__show',
+      name: 'mcp__flint__show',
+      content: JSON.stringify({ structuredContent: { flint: { board: { id: 'chart-x' } } } }),
+      timestamp: 5,
+      display_metadata: { tool_result_metadata: { mcp_app: mcpApp } }
+    } as never
+
+    const fromStored = storedToolMessagePart(stored, 0)
+    expect(fromStored.type).toBe('tool-call')
+    if (fromStored.type !== 'tool-call') {
+      throw new Error('Missing tool call')
+    }
+    expect(fromStored.toolResultMetadata?.mcp_app).toEqual(mcpApp)
+    expect(buildToolView(fromStored, '').mcpApp).toEqual(mcpApp)
+
+    const running = upsertToolPart(
+      [],
+      { name: 'mcp__flint__show', tool_id: 'call-mcp', args: { chart: {} } },
+      'running',
+      1
+    )
+    const applied = applyStoredToolResultToParts(running, stored)
+    expect(applied).not.toBeNull()
+    const [part] = applied ?? []
+    if (!part || part.type !== 'tool-call') {
+      throw new Error('Missing tool call')
+    }
+    expect(part.toolResultMetadata?.mcp_app).toEqual(mcpApp)
   })
 })
