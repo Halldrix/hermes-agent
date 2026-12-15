@@ -389,3 +389,94 @@ def test_provider_status_stored_classifies_as_memory():
     assert summarize_background_review_actions(read, [], notification_mode="on") == []
 
 
+def test_provider_verbose_detail_shows_saved_preview():
+    """Verbose review detail must show ALL saved Mnemosyne data, not a preview.
+
+    Regression: ``_action_lines`` short-circuited provider writes to the generic
+    line in every mode, so the /review row showed a bare ``Memory updated`` with
+    no content — unlike skills, which show the patched/created detail. For the
+    external provider the detail carries the FULL content from the recorded call
+    arguments (the result only has a 100-char preview) plus every other field
+    the call supplied (title/importance/tags/ids/…).
+    """
+    import json
+
+    from agent.background_review import summarize_background_review_actions
+
+    long_content = "a durable fact " + ("with full detail " * 30)  # > 300 chars
+    stored = [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "mnemosyne_remember",
+                        "arguments": json.dumps(
+                            {
+                                "content": long_content,
+                                "title": "My Title",
+                                "importance": 0.9,
+                                "tags": ["alpha", "beta"],
+                            }
+                        ),
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": json.dumps(
+                {
+                    "status": "stored",
+                    "memory_id": "abc123",
+                    "content_preview": long_content[:100],
+                }
+            ),
+        },
+    ]
+    verbose = summarize_background_review_actions(stored, [], notification_mode="verbose")
+    assert len(verbose) == 1, verbose
+    line = verbose[0]
+    assert line.startswith("Memory ➕ a durable fact"), line
+    assert "with full detail" in line and len(line) > 300, line  # full, not truncated
+    assert "title=My Title" in line, line
+    assert "importance=0.9" in line, line
+    assert "tags=alpha, beta" in line, line
+    assert "memory_id=abc123" in line, line
+
+    # Non-verbose keeps the generic line (classification stays ``memory``).
+    plain = summarize_background_review_actions(stored, [], notification_mode="on")
+    assert plain == ["Memory updated"]
+
+    # Update carries no preview in-result; fall back to the recorded call args.
+    updated = [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "call_9",
+                    "type": "function",
+                    "function": {
+                        "name": "mnemosyne_update",
+                        "arguments": json.dumps(
+                            {"memory_id": "m1", "content": "corrected fact"}
+                        ),
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_9",
+            "content": json.dumps({"status": "updated", "memory_id": "m1"}),
+        },
+    ]
+    updated_line = summarize_background_review_actions(
+        updated, [], notification_mode="verbose"
+    )
+    assert updated_line == ["Memory ✏️ corrected fact (memory_id=m1)"], updated_line
+
+
