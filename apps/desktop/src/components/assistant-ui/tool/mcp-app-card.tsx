@@ -10,12 +10,16 @@ import {
   type McpAppDescriptor,
   type McpAppResource
 } from '@/lib/mcp-apps'
-import { activeGatewayProfileKey, requestGatewayForProfile } from '@/store/gateway'
+import { requestGatewayForActiveRoute } from '@/store/active-route-request'
+import { activeGatewayProfileKey } from '@/store/gateway'
 
 export type McpAppFetchResource = (descriptor: McpAppDescriptor) => Promise<McpAppResource>
 
+// Route through the ACTIVE connection: the gateway socket may be a remote/secondary
+// connection (e.g. a tunneled backend) while this machine's local backend is primary.
+// requestGatewayForProfile would resolve by profile name to the primary gateway.
 const defaultFetchResource: McpAppFetchResource = async descriptor => {
-  return requestGatewayForProfile<McpAppResource>(activeGatewayProfileKey(), 'mcp.apps.fetch_resource', {
+  return requestGatewayForActiveRoute<McpAppResource>(activeGatewayProfileKey(), 'mcp.apps.fetch_resource', {
     name: descriptor.server,
     uri: descriptor.resourceUri
   })
@@ -28,7 +32,7 @@ export type McpAppCallTool = (params: {
 }) => Promise<Record<string, unknown>>
 
 const defaultCallTool: McpAppCallTool = async params => {
-  const reply = await requestGatewayForProfile<{ result: Record<string, unknown> }>(
+  const reply = await requestGatewayForActiveRoute<{ result: Record<string, unknown> }>(
     activeGatewayProfileKey(),
     'mcp.apps.call_tool',
     { name: params.server, tool: params.tool, arguments: params.arguments }
