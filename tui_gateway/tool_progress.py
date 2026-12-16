@@ -328,9 +328,23 @@ def _prepare_tool_result_metadata(sid: str, tool_call_id: str, name: str, args: 
             metadata["inline_diff"] = "\n".join(rendered)
     # MCP App hint (durable sidecar + live event): only for MCP tool results that
     # carry structured fields; a presentational descriptor must never break the append.
+    # MCP results arrive wrapped in <untrusted_tool_result> (see _maybe_wrap_untrusted);
+    # unwrap that envelope before parsing, or json.loads always fails and the
+    # descriptor is silently swallowed here.
     if isinstance(name, str) and name.startswith("mcp__"):
         try:
-            parsed = json.loads(result) if isinstance(result, str) else result
+            raw = result
+            if isinstance(raw, str):
+                text = raw.strip()
+                head = "<untrusted_tool_result"
+                tail = "</untrusted_tool_result>"
+                if text.startswith(head) and text.endswith(tail):
+                    inner = text[len(head):-len(tail)]
+                    gt = inner.find(">")
+                    nl = inner.find("\n\n")
+                    if gt != -1 and nl > gt:
+                        raw = inner[nl + 2:].strip()
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
             if isinstance(parsed, dict) and ("_meta" in parsed or "structuredContent" in parsed):
                 from tools.mcp.schema import mcp_app_for_registered_tool
                 if descriptor := mcp_app_for_registered_tool(name):
