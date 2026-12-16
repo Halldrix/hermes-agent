@@ -1018,7 +1018,15 @@ function ToolEntryBody({
             const parsed = parseMaybeObject(part.result)
             return '_meta' in parsed || 'structuredContent' in parsed ? parsed : { detail: view.detail }
           })()}
-        />
+        >
+          <ToolDetailBody
+            detailSections={detailSections}
+            fullHeight={part.toolName === 'cronjob'}
+            maxRenderChars={maxRenderChars}
+            renderDetailAsCode={renderDetailAsCode}
+            view={view}
+          />
+        </McpAppCard>
       )}
       {showDetail && !showPayload && !view.mcpApp && (
         <ToolDetailBody

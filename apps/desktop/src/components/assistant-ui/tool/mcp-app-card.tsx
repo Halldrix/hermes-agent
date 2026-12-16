@@ -10,13 +10,12 @@ import {
   type McpAppDescriptor,
   type McpAppResource
 } from '@/lib/mcp-apps'
-import { requestGatewayForProfile } from '@/store/gateway'
+import { activeGatewayProfileKey, requestGatewayForProfile } from '@/store/gateway'
 
 export type McpAppFetchResource = (descriptor: McpAppDescriptor) => Promise<McpAppResource>
 
 const defaultFetchResource: McpAppFetchResource = async descriptor => {
-  const profile = (window as unknown as { __hermesProfile?: string }).__hermesProfile ?? 'default'
-  return requestGatewayForProfile<McpAppResource>(profile, 'mcp.apps.fetch_resource', {
+  return requestGatewayForProfile<McpAppResource>(activeGatewayProfileKey(), 'mcp.apps.fetch_resource', {
     name: descriptor.server,
     uri: descriptor.resourceUri
   })
@@ -29,9 +28,8 @@ export type McpAppCallTool = (params: {
 }) => Promise<Record<string, unknown>>
 
 const defaultCallTool: McpAppCallTool = async params => {
-  const profile = (window as unknown as { __hermesProfile?: string }).__hermesProfile ?? 'default'
   const reply = await requestGatewayForProfile<{ result: Record<string, unknown> }>(
-    profile,
+    activeGatewayProfileKey(),
     'mcp.apps.call_tool',
     { name: params.server, tool: params.tool, arguments: params.arguments }
   )

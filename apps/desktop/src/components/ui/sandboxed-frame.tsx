@@ -3,7 +3,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 
 import { htmlFromDataUrl } from '@/lib/browser-guest-document'
 import { browserBootstrap, endpointUrl } from '@/lib/browser-transport'
-import { isBrowserHostedDesktop } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 
 /** The sandbox posture guest content gets by default: scripts run, the frame
@@ -157,7 +156,10 @@ export function SandboxedFrame({
     return null
   }
 
-  const html = isBrowserHostedDesktop() ? htmlFromDataUrl(src) : null
+  // Data documents go through the gateway guest shell everywhere: Electron
+  // refuses multi-megabyte data: navigations (~2 MiB URL cap), and the shell
+  // relays postMessage both ways, so the bridge contract is unchanged.
+  const html = htmlFromDataUrl(src)
 
   if (html !== null) {
     return (
