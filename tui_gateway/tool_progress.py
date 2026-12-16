@@ -3,6 +3,7 @@ projection. Bodies are rebound onto server.py's globals (method_ctx.bind_module)
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 
@@ -318,7 +319,10 @@ def _prepare_tool_result_metadata(sid: str, tool_call_id: str, name: str, args: 
     Retain the exact preview for the post-flush event, including an empty preview
     for failed/no-op edits. A cold client reads the same sidecar from SQLite.
     """
-    session = _sessions.get(sid)
+    # The gateway imports this module directly, without server.py's rebound globals:
+    # `_sessions` only exists there, and its absence just means no in-memory TUI state.
+    sessions = globals().get("_sessions")
+    session = sessions.get(sid) if isinstance(sessions, dict) else None
     snapshot = session.setdefault("edit_snapshots", {}).pop(tool_call_id, None) if session is not None else None
     metadata = {}
     with contextlib.suppress(Exception):

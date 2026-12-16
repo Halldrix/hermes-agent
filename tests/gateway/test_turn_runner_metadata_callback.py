@@ -29,7 +29,7 @@ def _ctx():
     )
 
 
-def test_wire_turn_agent_callbacks_attaches_metadata_callback(monkeypatch):
+def _wired_agent(monkeypatch):
     turn = TurnRunner.__new__(TurnRunner)
     turn._ctx = _ctx()
     turn._runner = SimpleNamespace(
@@ -44,16 +44,44 @@ def test_wire_turn_agent_callbacks_attaches_metadata_callback(monkeypatch):
     turn._local_notice_clear_callback_sync = lambda *a, **k: None
     turn._attach_session_title_callback = lambda *_a: None
     monkeypatch.setattr("gateway.session_surface.arm_surface_turn", lambda *a, **k: None)
+    agent = SimpleNamespace()
+    turn._wire_turn_agent_callbacks(
+        agent, {}, None, None, None, False
+    )
+    return agent
+
+
+def test_wire_turn_agent_callbacks_attaches_metadata_callback(monkeypatch):
+    agent = _wired_agent(monkeypatch)
     monkeypatch.setattr(
         "tui_gateway.tool_progress._prepare_tool_result_metadata",
         lambda sid, tc_id, name, args, result: {"tool_result_metadata": {"mcp_app": {"server": "flint"}}},
     )
 
-    agent = SimpleNamespace()
-    turn._wire_turn_agent_callbacks(
-        agent, {}, None, None, None, False
-    )
-
     assert agent.tool_result_metadata_callback is not None
     out = agent.tool_result_metadata_callback("c1", "mcp__flint__show", {}, "{}")
     assert out["tool_result_metadata"]["mcp_app"]["server"] == "flint"
+
+
+def test_wired_metadata_callback_runs_loose_tool_progress_module(monkeypatch):
+    """The gateway imports the loose tool_progress module, which has no server-rebound globals."""
+    agent = _wired_agent(monkeypatch)
+    monkeypatch.setattr(
+        "tools.mcp.schema.mcp_app_for_registered_tool",
+        lambda _name: {
+            "server": "flint",
+            "tool": "show",
+            "resourceUri": "ui://flint-chart/view.html",
+            "mimeType": "text/html;profile=mcp-app",
+        },
+    )
+    wrapped = (
+        '<untrusted_tool_result source="mcp__flint__show">\n'
+        "The following content was retrieved from an external source.\n\n"
+        '{"structuredContent": {"board": {"id": "b1"}}}\n'
+        "</untrusted_tool_result>"
+    )
+
+    out = agent.tool_result_metadata_callback("c1", "mcp__flint__show", {}, wrapped)
+
+    assert out["tool_result_metadata"]["mcp_app"]["resourceUri"] == "ui://flint-chart/view.html"
