@@ -56,6 +56,42 @@ def test_descriptor_still_none_without_cache_or_session(empty_store, monkeypatch
     assert mcp_app_for_registered_tool("mcp__flint__show") is None
 
 
+def test_descriptor_from_cache_without_provenance(empty_store, monkeypatch, tmp_path):
+    # Fresh gateway process / session where _track_mcp_tool_server never ran:
+    # provenance is empty, but the registry name still maps to the cache row.
+    empty_store.tool_server_names = {}
+    cache = {
+        "flint": {
+            "fingerprint": "x",
+            "tools": [
+                {
+                    "name": "show",
+                    "description": "",
+                    "inputSchema": {},
+                    "annotations": {"readOnlyHint": False},
+                    "mcpApp": {
+                        "resourceUri": "ui://flint-chart/view.html",
+                        "mimeType": "text/html;profile=mcp-app",
+                    },
+                }
+            ],
+            "utility_tools": [],
+        }
+    }
+    p = tmp_path / "mcp_schema_cache.json"
+    p.write_text(json.dumps(cache), encoding="utf-8")
+    monkeypatch.setattr(schema_mod, "_cache_path", lambda: p)
+
+    desc = mcp_app_for_registered_tool("mcp__flint__show")
+
+    assert desc == {
+        "server": "flint",
+        "tool": "show",
+        "resourceUri": "ui://flint-chart/view.html",
+        "mimeType": "text/html;profile=mcp-app",
+    }
+
+
 def test_live_session_still_wins(empty_store):
     tool = SimpleNamespace(
         name="show",
