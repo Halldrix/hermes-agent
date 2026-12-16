@@ -120,10 +120,21 @@ def _tool_complete_payload(call_id, tool_name, args, result, *, is_error=None, v
     # MCP App presentation hint (Desktop/Webapp only): present only when the tool
     # declares an app AND the result carries MCP structured fields. Absent otherwise,
     # so ACP and every other viewer keep reading exactly the contract above.
+    # MCP results arrive wrapped in <untrusted_tool_result>; unwrap before parsing.
     if isinstance(result, str) and str(tool_name or "").startswith("mcp__"):
         try:
             import json as _json
-            parsed = _json.loads(result)
+            raw = result
+            text = raw.strip()
+            head = "<untrusted_tool_result"
+            tail = "</untrusted_tool_result>"
+            if text.startswith(head) and text.endswith(tail):
+                inner = text[len(head):-len(tail)]
+                gt = inner.find(">")
+                nl = inner.find("\n\n")
+                if gt != -1 and nl > gt:
+                    raw = inner[nl + 2:].strip()
+            parsed = _json.loads(raw)
             if isinstance(parsed, dict) and ("_meta" in parsed or "structuredContent" in parsed):
                 from tools.mcp.schema import mcp_app_for_registered_tool
                 if descriptor := mcp_app_for_registered_tool(str(tool_name)):
