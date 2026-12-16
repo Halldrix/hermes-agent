@@ -71,7 +71,14 @@ export function createMcpAppBridge(options: McpAppBridgeOptions): McpAppBridge {
   if (options.toolInfo && !hostContext.toolInfo) {
     hostContext = {
       ...hostContext,
-      toolInfo: { tool: { name: options.toolInfo.name, inputSchema: options.toolInfo.inputSchema } }
+      toolInfo: {
+        tool: {
+          name: options.toolInfo.name,
+          // The app validates the initialize reply with zod; a toolInfo without a
+          // concrete inputSchema makes it silently ignore the whole reply.
+          inputSchema: options.toolInfo.inputSchema ?? { type: 'object' }
+        }
+      }
     }
   }
 

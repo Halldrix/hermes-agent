@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 
 import { htmlFromDataUrl } from '@/lib/browser-guest-document'
 import { browserBootstrap, endpointUrl } from '@/lib/browser-transport'
+import { isBrowserHostedDesktop } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 
 /** The sandbox posture guest content gets by default: scripts run, the frame
@@ -156,17 +157,38 @@ export function SandboxedFrame({
     return null
   }
 
-  // Data documents go through the gateway guest shell everywhere: Electron
-  // refuses multi-megabyte data: navigations (~2 MiB URL cap), and the shell
-  // relays postMessage both ways, so the bridge contract is unchanged.
+  // Native Desktop loads from file://: the gateway shell URL resolves to a missing
+  // file:///assets path and the shell's origin-checked relay drops file:// parents.
+  // srcdoc avoids both the shell and Electron's multi-megabyte data: navigation cap.
+  // Browser-hosted pages inherit their CSP into srcdoc, so they still use the shell.
   const html = htmlFromDataUrl(src)
 
   if (html !== null) {
+    const guestSandbox = sanitizeFrameSandbox(sandbox)
+
+    if (!isBrowserHostedDesktop()) {
+      return (
+        <iframe
+          className={cn('size-full border-0 bg-transparent', className)}
+          key={guestSandbox}
+          loading="lazy"
+          onError={onError}
+          onLoad={onLoad}
+          ref={ref}
+          referrerPolicy="no-referrer"
+          sandbox={guestSandbox}
+          srcDoc={html}
+          style={style}
+          title={title}
+        />
+      )
+    }
+
     return (
       <BrowserGuestFrame
         className={className}
         html={html}
-        key={sanitizeFrameSandbox(sandbox)}
+        key={guestSandbox}
         onError={onError}
         onLoad={onLoad}
         ref={ref}

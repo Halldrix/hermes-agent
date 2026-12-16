@@ -61,6 +61,23 @@ describe('createMcpAppBridge', () => {
     expect(resultCall?.[0].params.result).toBeUndefined()
   })
 
+  it('defaults toolInfo.inputSchema to an object schema so apps accept the initialize reply', () => {
+    const frame = fakeWindow()
+    const bridge = createMcpAppBridge({
+      iframeWindow: frame as unknown as Window,
+      toolInfo: { name: 'show' }
+    })
+
+    bridge.handleMessage(
+      rpcMessage({ jsonrpc: '2.0', id: 0, method: 'ui/initialize', params: {} }, frame)
+    )
+
+    const [reply] = (frame.postMessage as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(reply.result.hostContext.toolInfo).toEqual({
+      tool: { name: 'show', inputSchema: { type: 'object' } }
+    })
+  })
+
   it('ignores messages from a foreign source', () => {
     const frame = fakeWindow()
     const other = fakeWindow()
