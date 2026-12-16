@@ -641,6 +641,14 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             agent.tool_start_callback = self.combined_tool_start_callback
             agent.tool_complete_callback = self.combined_tool_complete_callback
         agent.step_callback = ctx._step_callback_sync if (ctx._hooks_ref.loaded_hooks or self._approval_owner is not None) else None
+        # Durable display sidecar (inline diffs + MCP App descriptor): without this
+        # the executor never prepares metadata for appends on this gateway path.
+        _sid = ctx.session_key or ctx.session_id
+        agent.tool_result_metadata_callback = (
+            lambda tc_id, name, args, result: __import__(
+                "tui_gateway.tool_progress", fromlist=["_prepare_tool_result_metadata"]
+            )._prepare_tool_result_metadata(_sid, tc_id, name, args, result)
+        )
         agent.stream_delta_callback = stream_delta_cb
         agent.interim_assistant_callback = interim_assistant_cb if want_interim_messages else None
         from gateway.run_turn_progress import local_viewer_turn
