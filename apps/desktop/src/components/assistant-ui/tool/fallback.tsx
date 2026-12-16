@@ -409,18 +409,18 @@ function toolRowDefaultOpen(view: ToolView, inlineDiff: string | undefined, hide
   return (Boolean(inlineDiff) && !hideCodeDiffs) || Boolean(view.mcpApp && view.status !== 'error')
 }
 
+// The MCP App is the tool's result UI, so it renders in product AND technical
+// view (technical view adds the raw payload below it instead of replacing it).
 function McpAppCardSlot({
   children,
   part,
-  showPayload,
   view
 }: {
   children: ReactNode
   part: ToolPart
-  showPayload: boolean
   view: ToolView
 }) {
-  if (showPayload || view.status === 'error' || !view.mcpApp) {
+  if (view.status === 'error' || !view.mcpApp) {
     return null
   }
 
@@ -1046,7 +1046,7 @@ function ToolEntryBody({
       {showInlineDiff && (
         <FileDiffPanel className="-mt-1.5" diff={view.inlineDiff} path={isFileEdit ? view.subtitle : undefined} />
       )}
-      <McpAppCardSlot part={part} showPayload={showPayload} view={view}>
+      <McpAppCardSlot part={part} view={view}>
         <ToolDetailBody
           detailSections={detailSections}
           fullHeight={part.toolName === 'cronjob'}
