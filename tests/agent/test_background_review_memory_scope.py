@@ -365,3 +365,18 @@ class TestExternalMemoryReviewPrompt:
             SimpleNamespace(), [], task_cfg={}, review_memory=True, review_skills=False)
         assert "MEMORY.md (memory tool" in prompt
         assert "mnemosyne_remember" not in prompt
+
+    def test_external_provider_prompt_carries_supersede_and_canonical_rules(self):
+        """The routing block must carry the rules whose absence cost real writes: supersede
+        keeps lineage via replacement_id, canonical slots retire through forget_canonical
+        (mnemosyne_update only edits working_memory), and the combined prompt must not send
+        cross-cutting preferences to the legacy USER.md."""
+        manager, _provider = _manager_with_provider()
+        _target, prompt = bg.spawn_background_review_thread(
+            SimpleNamespace(_memory_manager=manager), [], task_cfg={},
+            review_memory=True, review_skills=True)
+        assert "replacement_id" in prompt
+        assert "mnemosyne_forget_canonical" in prompt
+        assert "mnemosyne_experience" in prompt
+        assert "memory-routing" in prompt
+        assert "USER.md only for cross-cutting" not in prompt

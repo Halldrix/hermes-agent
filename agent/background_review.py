@@ -646,9 +646,9 @@ _COMBINED_REVIEW_PROMPT = (
     "skill that governs that task rather than memory. Memory says 'who the user is and "
     "what the current situation and state of your operations are'; skills say 'how to do this "
     "class of task for this user'. A user-preference lesson lives in exactly ONE place: the skill "
-    "that governs the task when one exists, USER.md only for cross-cutting preferences no skill "
-    "owns — never both. Duplicating it is how a memory file ends up restating SKILL.md until both "
-    "hit their size limits.\n\n"
+    "that governs the task when one exists, the memory store only for cross-cutting "
+    "preferences no skill owns — never both. Duplicating it is how a memory file ends up "
+    "restating SKILL.md until both hit their size limits.\n\n"
     "If you notice overlapping existing skills, mention it — the background curator handles "
     "consolidation. Never delete a skill here.\n\n"
     "Do NOT capture as skills" + _DO_NOT_CAPTURE_BLOCK +
@@ -710,8 +710,8 @@ def _provider_status_line(label: str, data: dict, detail: dict) -> Optional[str]
     if not content:
         content = str(detail.get("body") or data.get("body_preview") or "")
     extras: list[str] = []
-    for field in _PROVIDER_DETAIL_FIELDS:
-        value = detail.get(field)
+    for field_name in _PROVIDER_DETAIL_FIELDS:
+        value = detail.get(field_name)
         if value is None or value == "" or value == [] or value == {}:
             continue
         if isinstance(value, (list, tuple)):
@@ -721,12 +721,12 @@ def _provider_status_line(label: str, data: dict, detail: dict) -> Optional[str]
         else:
             rendered = str(value)
         if rendered:
-            extras.append(f"{field}={rendered}")
+            extras.append(f"{field_name}={rendered}")
     # Result-side ids the call didn't carry (e.g. the new memory_id on remember).
-    for field in ("memory_id", "experience_id", "foresight_id", "triple_id", "id", "pending_id"):
-        value = data.get(field)
-        if value and all(not e.startswith(f"{field}=") for e in extras):
-            extras.append(f"{field}={value}")
+    for field_name in ("memory_id", "experience_id", "foresight_id", "triple_id", "id", "pending_id"):
+        value = data.get(field_name)
+        if value and all(not e.startswith(f"{field_name}=") for e in extras):
+            extras.append(f"{field_name}={value}")
     if not content and not extras:
         return None
     flat = " ".join(content.split()) if content else ""
@@ -1214,7 +1214,13 @@ _EXTERNAL_MEMORY_REVIEW_BLOCK = (
     "  • mnemosyne_remember for ordinary facts/preferences/insights, including environment facts, "
     "tool quirks, config gotchas, paths and endpoints that used to go to MEMORY.md; "
     "mnemosyne_remember_canonical for stable single-source-of-truth slots (identity, standing "
-    "preferences); mnemosyne_update/mnemosyne_invalidate to correct or supersede stale entries.\n"
+    "preferences); mnemosyne_update edits a working-memory row in place by id. To supersede a "
+    "fact, save the replacement first, then mnemosyne_invalidate(memory_id=<old>, "
+    "replacement_id=<new>) so the lineage survives.\n"
+    "  • Canonical slots are replaced by re-running mnemosyne_remember_canonical on the same "
+    "(category, name) and retired with mnemosyne_forget_canonical — mnemosyne_update does not "
+    "touch them. Procedural lessons go to mnemosyne_experience; current task state goes to "
+    "mnemosyne_task_progress.\n"
     "  • Do not use the legacy memory tool in this review — it writes USER.md/MEMORY.md, and "
     "this installation routes durable memory to the provider.\n\n"
     "One fact goes to ONE store, never both. Save only facts GROUNDED in this conversation — "
@@ -1223,6 +1229,10 @@ _EXTERNAL_MEMORY_REVIEW_BLOCK = (
     "standing preference unless the user marked it general ('always', 'from now on', 'remember') "
     "or stated a standing like/dislike. If unsure, leave it out — a wrong fact misleads every "
     "future session.\n\n"
+    "If you pass tags to mnemosyne_remember, repeat them inside content as a `[tags: ...]` "
+    "suffix too — Mnemosyne indexes content only. Before a non-trivial write, or when deciding "
+    "whether something belongs in memory or in a skill, you may load the `memory-routing` skill "
+    "with skill_view.\n\n"
     "Save with the mnemosyne_* tool that matches the fact.\n\n"
 )
 
