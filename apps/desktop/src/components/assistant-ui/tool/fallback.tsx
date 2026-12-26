@@ -79,6 +79,7 @@ import {
   isFileEditTool,
   isPreviewableTarget,
   looksRedundant,
+  parseMaybeObject,
   type SearchResultRow,
   selectMessageRunning,
   toolCopyPayload,
@@ -89,6 +90,7 @@ import {
   type ToolTitleAction,
   type ToolView
 } from './fallback-model'
+import { McpAppCard } from './mcp-app-card'
 import { isToolCallPart, summarizeToolRun } from './run-summary'
 import {
   ToolOutputPreviewBar,
@@ -417,6 +419,44 @@ function ToolRunningMeta({ seconds, toolCallId = '' }: { seconds: number; toolCa
   )
 }
 
+function toolRowDefaultOpen(view: ToolView, inlineDiff: string | undefined, hideCodeDiffs: boolean): boolean {
+  // MCP App cards are the tool's result UI: open their row inline without a click;
+  // the card keeps the JSON detail as its own fallback inside that open row.
+  return (Boolean(inlineDiff) && !hideCodeDiffs) || Boolean(view.mcpApp && view.status !== 'error')
+}
+
+// The MCP App is the tool's result UI, so it renders in product AND technical
+// view (technical view adds the raw payload below it instead of replacing it).
+function McpAppCardSlot({
+  children,
+  part,
+  view
+}: {
+  children: ReactNode
+  part: ToolPart
+  view: ToolView
+}) {
+  if (view.status === 'error' || !view.mcpApp) {
+    return null
+  }
+
+  const parsed = parseMaybeObject(part.result)
+
+  return (
+    <McpAppCard
+      args={
+        part.args && typeof part.args === 'object' && !Array.isArray(part.args)
+          ? (part.args as Record<string, unknown>)
+          : undefined
+      }
+      descriptor={view.mcpApp}
+      result={'_meta' in parsed || 'structuredContent' in parsed ? parsed : { detail: view.detail }}
+    >
+      {children}
+    </McpAppCard>
+  )
+}
+
 function hasExpandableToolContent(options: {
   hasSearchHits: boolean
   isTruncatedPreview: boolean
@@ -435,6 +475,7 @@ function hasExpandableToolContent(options: {
       showInlineDiff ||
       showDetail ||
       hasSearchHits ||
+      view.mcpApp ||
       view.stdout ||
       view.stderr ||
       view.terminalCommand ||
@@ -578,8 +619,6 @@ function ToolEntry({ part }: ToolEntryProps) {
       ? toolDiffDisclosureId(messageId, stablePart)
       : toolEntryDisclosureId(messageId, stablePart)
   const dismissed = useStore($toolRowDismissed(disclosureId))
-  const defaultOpen = Boolean(inlineDiff) && !hideCodeDiffs
-  const disclosureOpen = useDisclosureOpen(disclosureId, defaultOpen)
   const canDismiss = !isPending && !embedded
   // Only animate entries that mount while their message is actively
   // streaming — historical sessions mount with `messageRunning === false`,
@@ -598,6 +637,9 @@ function ToolEntry({ part }: ToolEntryProps) {
 
     return buildToolView(p, inlineDiff)
   }, [effectiveResult, inlineDiff, isPending, stablePart])
+
+  const defaultOpen = toolRowDefaultOpen(view, inlineDiff, Boolean(hideCodeDiffs))
+  const disclosureOpen = useDisclosureOpen(disclosureId, defaultOpen)
 
   // Keep counts and saved disclosure intent, but never mount code while hidden.
   // Failed edits still expose their explanation.
@@ -1022,7 +1064,16 @@ function ToolEntryBody({
       {showInlineDiff && (
         <FileDiffPanel className="-mt-1.5" diff={view.inlineDiff} path={isFileEdit ? view.subtitle : undefined} />
       )}
-      {showDetail && !showPayload && (
+      <McpAppCardSlot part={part} view={view}>
+        <ToolDetailBody
+          detailSections={detailSections}
+          fullHeight={part.toolName === 'cronjob'}
+          maxRenderChars={maxRenderChars}
+          renderDetailAsCode={renderDetailAsCode}
+          view={view}
+        />
+      </McpAppCardSlot>
+      {showDetail && !showPayload && !view.mcpApp && (
         <ToolDetailBody
           detailSections={detailSections}
           fullHeight={part.toolName === 'cronjob'}

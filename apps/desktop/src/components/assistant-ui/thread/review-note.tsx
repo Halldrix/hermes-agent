@@ -3,7 +3,7 @@ import './review-note.css'
 import { MessagePrimitive, useAuiState } from '@assistant-ui/react'
 import { type CSSProperties, type FC, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { SCAFFOLD_LABEL_CLASS } from '@/components/chat/scaffold-row'
+import { SCAFFOLD_LABEL_CLASS, ScaffoldRow } from '@/components/chat/scaffold-row'
 import { ToolIcon } from '@/components/ui/tool-icon'
 import { claimReviewEntrance, REVIEW_ENTRANCE_DURATION_MS, settleReviewEntrance } from '@/lib/review-entrance'
 import { cn } from '@/lib/utils'
@@ -77,14 +77,16 @@ function devicePixelRatioOf(): number {
 type Phase = 'playing' | 'settled'
 
 interface ReviewNoteProps {
-  label: string
   detail: string
+  label: string
+  summary?: string
 }
 
-export const ReviewNote: FC<ReviewNoteProps> = ({ label, detail }) => {
+export const ReviewNote: FC<ReviewNoteProps> = ({ label, detail, summary }) => {
   const messageId = useAuiState(s => s.message.id)
   const instant = useDrawerMotionInstant()
   const titleRef = useRef<HTMLSpanElement>(null)
+  const [open, setOpen] = useState(false)
 
   // Claimed once per mount. The claim is idempotent within the entrance's
   // timeline, so a StrictMode double render or a quick remount resumes the
@@ -142,28 +144,43 @@ export const ReviewNote: FC<ReviewNoteProps> = ({ label, detail }) => {
       data-slot="aui_system-message-root"
       style={style}
     >
-      <span className="tool-memory-legendary-glyph review-entrance-glyph flex h-(--conversation-line-height) w-3.5 shrink-0 items-center justify-center">
-        <ToolIcon className="text-(--tool-memory-legendary-icon)" name="brain" size="0.875rem" />
-      </span>
-      <span
-        className={cn(
-          SCAFFOLD_LABEL_CLASS,
-          'tool-memory-legendary-title review-entrance-title shrink-0 text-transparent'
-        )}
-        ref={titleRef}
-      >
-        {label}
-      </span>
-      {detail && (
-        <span
-          className={cn(
-            SCAFFOLD_LABEL_CLASS,
-            'tool-memory-legendary-meta review-entrance-detail min-w-0 wrap-anywhere'
+      <div className="min-w-0 flex-1" data-conversation-scaffold="">
+        <ScaffoldRow onToggle={summary ? () => setOpen(value => !value) : undefined} open={open}>
+          <span className="tool-memory-legendary-glyph review-entrance-glyph flex h-(--conversation-line-height) w-3.5 shrink-0 items-center justify-center">
+            <ToolIcon className="text-(--tool-memory-legendary-icon)" name="brain" size="0.875rem" />
+          </span>
+          <span
+            className={cn(
+              SCAFFOLD_LABEL_CLASS,
+              'tool-memory-legendary-title review-entrance-title shrink-0 text-transparent'
+            )}
+            ref={titleRef}
+          >
+            {label}
+          </span>
+          {detail && (
+            <span
+              className={cn(
+                SCAFFOLD_LABEL_CLASS,
+                'tool-memory-legendary-meta review-entrance-detail min-w-0 wrap-anywhere'
+              )}
+            >
+              {detail}
+            </span>
           )}
-        >
-          {detail}
-        </span>
-      )}
+        </ScaffoldRow>
+        {open && summary && (
+          <div
+            className={cn(
+              SCAFFOLD_LABEL_CLASS,
+              'tool-memory-legendary-meta mt-1 block whitespace-pre-wrap wrap-anywhere pl-5'
+            )}
+            data-slot="review-summary-detail"
+          >
+            {summary}
+          </div>
+        )}
+      </div>
       {playing && offset !== null && <ReviewSparkles offset={offset} titleRef={titleRef} />}
     </MessagePrimitive.Root>
   )

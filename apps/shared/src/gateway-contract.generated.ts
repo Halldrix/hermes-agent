@@ -4938,6 +4938,28 @@ export interface McpServerNameParams {
   profile?: string | null
   name: string
 }
+/** One resource URI the server must have announced (validated again server-side). */
+export interface McpAppsFetchResourceParams {
+  profile?: string | null
+  name: string
+  uri: string
+}
+export interface McpAppsFetchResourceResult {
+  uri: string
+  mimeType: string
+  html: string
+}
+/** One app-originated call: raw server tool name + its arguments object. */
+export interface McpAppsCallToolParams {
+  profile?: string | null
+  name: string
+  tool: string
+  arguments?: Record<string, unknown> | null
+}
+/** The CallToolResult as the server returned it (content/structuredContent/_meta). */
+export interface McpAppsCallToolResult {
+  result: Record<string, unknown>
+}
 export interface McpServersRemoveResult {
   ok: boolean
   removed: boolean
@@ -5787,7 +5809,7 @@ export interface CanonicalGroupsPeerRegisterParams {
 export interface CanonicalCreateParams {
   profile?: string | null
   request_id?: string | null
-  source?: 'cli' | 'tui' | 'gui' | 'acp' | 'tool' | 'oneshot'
+  source?: 'cli' | 'tui' | 'gui' | 'acp' | 'tool' | 'oneshot' | 'mobile'
   cwd?: string | null
   row_cwd?: string | null
   project_id?: string | null
@@ -6886,6 +6908,7 @@ export interface ReactionPayload {
 /** ``server`` background_review_callback. */
 export interface ReviewSummaryPayload {
   text: string
+  detail?: string | null
 }
 /** ``gateway.session_completion_notes`` after a plugin card's note row committed. */
 export interface PluginCardPayload {
@@ -7404,6 +7427,11 @@ export interface RpcMethods {
   /** Facts about the machine running this backend and its OS account, for the desktop first run. */
   'machine.facts': { params: Params; result: MachineFactsResult }
   /** Deprecated: always ``{servers: []}`` (the bundled MCP catalog is gone); removed next release. */
+  /** Relay one MCP App tool call through the trust gate on the server's live session. */
+  'mcp.apps.call_tool': { params: McpAppsCallToolParams; result: McpAppsCallToolResult }
+  /** Read one announced MCP App resource through the server's live session (10 MB cap). */
+  'mcp.apps.fetch_resource': { params: McpAppsFetchResourceParams; result: McpAppsFetchResourceResult }
+  /** Curated MCP presets with per-profile installed/enabled state and the env keys each needs. */
   'mcp.catalog': { params: ProfileParams; result: McpCatalogResult }
   /** Add a server to the profile's config from a CLI preset and/or an explicit config. */
   'mcp.servers.add': { params: McpServersAddParams; result: McpServersAddResult }
@@ -7851,6 +7879,8 @@ export const RPC_METHODS = [
   'learning.frames',
   'llm.oneshot',
   'machine.facts',
+  'mcp.apps.call_tool',
+  'mcp.apps.fetch_resource',
   'mcp.catalog',
   'mcp.servers.add',
   'mcp.servers.list',

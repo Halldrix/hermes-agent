@@ -48,6 +48,8 @@ export interface ToolView {
   inlineDiff: string
   /** Where a failed app call stopped (not sent / outcome unknown / ran); absent for every other row. */
   outcomeLabel?: string
+  /** MCP App declared by this tool's server: mount instead of the JSON detail. */
+  mcpApp?: { server: string; tool: string; resourceUri: string; mimeType: string }
   previewTarget?: string
   /** Set for tools whose output naturally contains ANSI escape codes
    *  (terminal/execute_code) so the renderer knows to run them through

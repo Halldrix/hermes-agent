@@ -564,7 +564,8 @@ function systemRuntimeMessage(
         ...(message.scheduledReport ? { scheduledReport: message.scheduledReport } : {}),
         ...pluginCardMeta(message),
         ...contentRefusedMeta(message),
-        ...failedTurnRetryMeta(message)
+        ...failedTurnRetryMeta(message),
+        ...(message.reviewDetail ? { reviewDetail: message.reviewDetail } : {})
       }
     }
   } as ThreadMessage

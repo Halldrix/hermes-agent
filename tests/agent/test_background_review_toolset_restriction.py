@@ -265,3 +265,218 @@ def test_background_review_whitelist_includes_configured_extra_tools(
     assert "propose_shared_memory" in captured["review_prompt"]
 
 
+def _capture_fork_init_kwargs(agent, *, task_cfg=None, routed=True):
+    """Return the kwargs ``_fork_init_kwargs`` would pass to ``AIAgent`` for ``agent``."""
+    from agent.background_review import _fork_init_kwargs
+
+    rt = {"model": "review-model", "provider": "custom:bynara", "routed": routed}
+    return _fork_init_kwargs(agent, rt, routed, 10, task_cfg)
+
+
+def test_review_fork_inherits_configured_fallback_chain(tmp_path, monkeypatch):
+    """A routed fork must be born with a fallback chain.
+
+    Regression: the fork was constructed without ``fallback_model``, so a
+    402 on its primary route (``custom:bynara`` exhausted) was terminal
+    even though ``auxiliary.background_review.fallback_chain`` was
+    configured. The fork now inherits that chain (normalized).
+    """
+    hermes_home = tmp_path / ".hermes"
+    hermes_home.mkdir()
+    (hermes_home / "config.yaml").write_text(
+        "auxiliary:\n"
+        "  background_review:\n"
+        "    provider: custom:bynara\n"
+        "    model: muse-ember-1.1-free\n"
+        "    fallback_chain:\n"
+        "      - provider: nvidia\n"
+        "        model: stepfun-ai/step-5-preview\n"
+        "      - provider: nvidia\n"
+        "        model: moonshotai/kimi-k3.1-pro\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+
+    import run_agent
+    from hermes_cli import config as config_module
+
+    config_module._LOAD_CONFIG_CACHE.clear()
+    config_module._RAW_CONFIG_CACHE.clear()
+
+    agent = _make_agent_stub(run_agent.AIAgent)  # no _fallback_chain attr
+    kwargs = _capture_fork_init_kwargs(agent)
+
+    assert kwargs["fallback_model"] == [
+        {"provider": "nvidia", "model": "stepfun-ai/step-5-preview"},
+        {"provider": "nvidia", "model": "moonshotai/kimi-k3.1-pro"},
+    ]
+
+
+def test_review_fork_prefers_task_chain_over_parent_chain():
+    """The task's own ``fallback_chain`` wins; the parent's chain is the fallback."""
+    import run_agent
+
+    agent = _make_agent_stub(run_agent.AIAgent)
+    agent._fallback_chain = [{"provider": "openrouter", "model": "parent-model"}]
+
+    task_kwargs = _capture_fork_init_kwargs(
+        agent,
+        task_cfg={
+            "fallback_chain": [{"provider": "nvidia", "model": "task-model"}],
+        },
+    )
+    assert task_kwargs["fallback_model"] == [
+        {"provider": "nvidia", "model": "task-model"}
+    ]
+
+    parent_kwargs = _capture_fork_init_kwargs(agent, task_cfg={})
+    assert parent_kwargs["fallback_model"] == [
+        {"provider": "openrouter", "model": "parent-model"}
+    ]
+    # Copied, not aliased: mutating the fork's chain must not touch the parent's.
+    parent_kwargs["fallback_model"][0]["model"] = "mutated"
+    assert agent._fallback_chain[0]["model"] == "parent-model"
+
+
+def _review_messages(tool_name, payload):
+    import json
+
+    return [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": tool_name,
+                        "arguments": json.dumps({"content": "a durable fact"}),
+                    },
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": json.dumps(payload)},
+    ]
+
+
+def test_provider_status_stored_classifies_as_memory():
+    """Mnemosyne ``remember`` speaks ``status`` — the review summary must hear it.
+
+    Regression: the provider returns ``{"status": "stored", ...}`` with no
+    ``success`` key, so the summary filtered it out and every provider-backed
+    review logged ``result=none`` even when it had written memory.
+    """
+    from agent.background_review import (
+        _classify_review_result,
+        summarize_background_review_actions,
+    )
+
+    stored = _review_messages(
+        "mnemosyne_remember",
+        {"status": "stored", "memory_id": "abc123", "content_preview": "a durable fact"},
+    )
+    actions = summarize_background_review_actions(stored, [], notification_mode="on")
+    assert actions == ["Memory updated"]
+    assert _classify_review_result(actions) == "memory"
+
+    # A rejected/filtered write is not a memory action.
+    filtered = _review_messages("mnemosyne_remember", {"status": "filtered"})
+    assert summarize_background_review_actions(filtered, [], notification_mode="on") == []
+    assert _classify_review_result([]) == "none"
+
+    # A read (``status: ok``) must not count as a write either.
+    read = _review_messages("mnemosyne_recall", {"status": "ok", "results": []})
+    assert summarize_background_review_actions(read, [], notification_mode="on") == []
+
+
+def test_provider_verbose_detail_shows_saved_preview():
+    """Verbose review detail must show ALL saved Mnemosyne data, not a preview.
+
+    Regression: ``_action_lines`` short-circuited provider writes to the generic
+    line in every mode, so the /review row showed a bare ``Memory updated`` with
+    no content — unlike skills, which show the patched/created detail. For the
+    external provider the detail carries the FULL content from the recorded call
+    arguments (the result only has a 100-char preview) plus every other field
+    the call supplied (title/importance/tags/ids/…).
+    """
+    import json
+
+    from agent.background_review import summarize_background_review_actions
+
+    long_content = "a durable fact " + ("with full detail " * 30)  # > 300 chars
+    stored = [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "mnemosyne_remember",
+                        "arguments": json.dumps(
+                            {
+                                "content": long_content,
+                                "title": "My Title",
+                                "importance": 0.9,
+                                "tags": ["alpha", "beta"],
+                            }
+                        ),
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": json.dumps(
+                {
+                    "status": "stored",
+                    "memory_id": "abc123",
+                    "content_preview": long_content[:100],
+                }
+            ),
+        },
+    ]
+    verbose = summarize_background_review_actions(stored, [], notification_mode="verbose")
+    assert len(verbose) == 1, verbose
+    line = verbose[0]
+    assert line.startswith("Memory ➕ a durable fact"), line
+    assert "with full detail" in line and len(line) > 300, line  # full, not truncated
+    assert "title=My Title" in line, line
+    assert "importance=0.9" in line, line
+    assert "tags=alpha, beta" in line, line
+    assert "memory_id=abc123" in line, line
+
+    # Non-verbose keeps the generic line (classification stays ``memory``).
+    plain = summarize_background_review_actions(stored, [], notification_mode="on")
+    assert plain == ["Memory updated"]
+
+    # Update carries no preview in-result; fall back to the recorded call args.
+    updated = [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "call_9",
+                    "type": "function",
+                    "function": {
+                        "name": "mnemosyne_update",
+                        "arguments": json.dumps(
+                            {"memory_id": "m1", "content": "corrected fact"}
+                        ),
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_9",
+            "content": json.dumps({"status": "updated", "memory_id": "m1"}),
+        },
+    ]
+    updated_line = summarize_background_review_actions(
+        updated, [], notification_mode="verbose"
+    )
+    assert updated_line == ["Memory ✏️ corrected fact (memory_id=m1)"], updated_line
+
+

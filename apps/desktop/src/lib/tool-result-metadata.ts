@@ -4,6 +4,13 @@ export interface ToolResultMetadata {
   duration_s?: number
   error?: string | boolean
   inline_diff?: string
+  /** MCP App declaration carried by the gateway tool.complete payload. */
+  mcp_app?: {
+    server: string
+    tool: string
+    resourceUri: string
+    mimeType: string
+  }
   message?: string
   preview?: string
   summary?: string

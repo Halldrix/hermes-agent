@@ -520,6 +520,39 @@ method("mcp.servers.test", params=McpServersTestParams, result=McpServersTestRes
        doc="Return live server tools when connected (unless refresh=true), else probe; OAuth without token is not ok.")
 
 
+class McpAppsFetchResourceParams(McpServerNameParams):
+    """One resource URI the server must have announced (validated again server-side)."""
+
+    uri: str
+
+
+class McpAppsFetchResourceResult(Result):
+    uri: str
+    mimeType: str
+    html: str
+
+
+method("mcp.apps.fetch_resource", params=McpAppsFetchResourceParams, result=McpAppsFetchResourceResult,
+       doc="Read one announced MCP App resource through the server's live session (10 MB cap).")
+
+
+class McpAppsCallToolParams(McpServerNameParams):
+    """One app-originated call: raw server tool name + its arguments object."""
+
+    tool: str
+    arguments: dict[str, JsonValue] | None = None
+
+
+class McpAppsCallToolResult(Result):
+    """The CallToolResult as the server returned it (content/structuredContent/_meta)."""
+
+    result: dict[str, JsonValue]
+
+
+method("mcp.apps.call_tool", params=McpAppsCallToolParams, result=McpAppsCallToolResult,
+       doc="Relay one MCP App tool call through the trust gate on the server's live session.")
+
+
 class McpServersRemoveResult(Result):
     ok: bool
     removed: bool

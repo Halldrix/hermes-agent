@@ -602,13 +602,13 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         from gateway.run import _interim_metadata, _non_conversational_metadata
         ctx = self._ctx
         release_evt = threading.Event()
-        pending: list[str] = []
+        pending: list[tuple[str, str]] = []
         pending_lock = threading.Lock()
 
         owner = self._approval_owner
         local_viewer = owner is not None and getattr(ctx.source, "platform", None) == Platform.LOCAL
 
-        def deliver(message: str) -> None:
+        def deliver(message: str, detail: str = "") -> None:
             if local_viewer and owner is not None:
                 # LocalSessionAdapter.send publishes nothing, so a local viewer only sees the
                 # summary as the in-process TUI's review.summary frame. Not generation-fenced:
@@ -616,7 +616,10 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 authority, session_id, _generation = owner
                 live = authority.sessions.get(session_id)
                 if live is not None:
-                    live.event_stream.publish(session_id, {"text": str(message)}, event_type="review.summary")
+                    payload = {"text": str(message)}
+                    if detail:
+                        payload["detail"] = str(detail)
+                    live.event_stream.publish(session_id, payload, event_type="review.summary")
                 return
             if self._status_live():
                 self._send_status_text(
@@ -630,10 +633,10 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             with pending_lock:
                 queued = list(pending)
                 pending.clear()
-            for message in queued:
-                deliver(message)
+            for message, detail in queued:
+                deliver(message, detail)
 
-        def send(message: str) -> None:
+        def send(message: str, *, detail: str = "") -> None:
             if local_viewer and owner is not None:
                 # The review fork reports from its own thread while the drain may still be
                 # settling this turn. Hold the row until the authority published the turn's
@@ -645,16 +648,16 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 while (live is not None and time.monotonic() < deadline
                        and live.event_stream.execution.get("execution_generation") == generation):
                     time.sleep(0.05)
-                deliver(message)
+                deliver(message, detail)
                 return
             if not self._status_live():
                 return
             if not release_evt.is_set():
                 with pending_lock:
                     if not release_evt.is_set():
-                        pending.append(message)
+                        pending.append((message, detail))
                         return
-            deliver(message)
+            deliver(message, detail)
 
         return send, release
 
@@ -693,6 +696,14 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             agent.tool_start_callback = self.combined_tool_start_callback
             agent.tool_complete_callback = self.combined_tool_complete_callback
         agent.step_callback = ctx._step_callback_sync if (ctx._hooks_ref.loaded_hooks or self._approval_owner is not None) else None
+        # Durable display sidecar (inline diffs + MCP App descriptor): without this
+        # the executor never prepares metadata for appends on this gateway path.
+        _sid = ctx.session_key or ctx.session_id
+        agent.tool_result_metadata_callback = (
+            lambda tc_id, name, args, result: __import__(
+                "tui_gateway.tool_progress", fromlist=["_prepare_tool_result_metadata"]
+            )._prepare_tool_result_metadata(_sid, tc_id, name, args, result)
+        )
         agent.stream_delta_callback = stream_delta_cb
         agent.interim_assistant_callback = interim_assistant_cb if want_interim_messages else None
         from gateway.run_turn_progress import local_viewer_turn

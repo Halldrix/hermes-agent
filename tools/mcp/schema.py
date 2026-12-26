@@ -179,6 +179,100 @@ _MCP_TOOL_NAME_MAX_LENGTH = 64
 _MCP_TOOL_NAME_HASH_LENGTH = 8
 _clamped_names_warned: set[str] = set()
 
+_MCP_APP_MIME = "text/html;profile=mcp-app"
+_MCP_APP_URI_KEYS = ("ui/resourceUri", "openai/outputTemplate")
+
+
+def mcp_app_descriptor(tool: Any) -> dict[str, str] | None:
+    """The MCP App a tool declares, from its ``_meta`` — or None.
+
+    Accepts SDK Tool objects and plain dicts alike (cache stand-ins): account
+    for both the live object and rows rebuilt from the schema cache.
+    """
+    meta = mcp_field(tool, "meta", "_meta") if not isinstance(tool, dict) else tool.get("_meta", tool.get("meta"))
+    if not isinstance(meta, dict):
+        return None
+    for key in _MCP_APP_URI_KEYS:
+        uri = meta.get(key)
+        if isinstance(uri, str) and uri.strip():
+            return {"resourceUri": uri.strip(), "mimeType": _MCP_APP_MIME}
+    return None
+
+
+def mcp_app_for_registered_tool(registry_name: str) -> dict[str, Any] | None:
+    """Presentation descriptor for a completed tool call, resolved the way the
+    live tools list is: provenance (``tool_server_names``) names the raw
+    server, the session's tools carry the declaration. Lazy servers have no
+    live session yet, so the schema cache (which persists ``mcpApp`` at
+    write-through) is the fallback source. Never raises — a presentation hint
+    must not break the tool-complete event it rides on.
+    """
+    try:
+        from tools.mcp.models import _resolve_server_key
+
+        with _store.lock:
+            server_name = _store.tool_server_names.get(registry_name)
+            key = _resolve_server_key(server_name) if server_name else None
+            server = _store.servers.get(key) if key is not None else None
+            tools = list(getattr(server, "_tools", None) or ()) if server is not None else []
+            if not tools and server is None and key is not None:
+                tools = list(getattr(_store.servers.get(key), "_tools", None) or ())
+        if server_name:
+            for tool in tools:
+                if mcp_prefixed_tool_name(server_name, str(getattr(tool, "name", "") or "")) != registry_name:
+                    continue
+                descriptor = mcp_app_descriptor(tool)
+                if descriptor is None and isinstance(getattr(tool, "mcpApp", None), dict):
+                    descriptor = {"resourceUri": tool.mcpApp.get("resourceUri", ""),
+                                  "mimeType": tool.mcpApp.get("mimeType", _MCP_APP_MIME)}
+                    if not descriptor["resourceUri"]:
+                        return None
+                if descriptor is None:
+                    return None
+                return {"server": server_name, "tool": str(getattr(tool, "name", "")),
+                        "resourceUri": descriptor["resourceUri"], "mimeType": descriptor["mimeType"]}
+            # No live session (lazy registration): the on-disk schema cache carries
+            # the descriptor persisted at write-through. Without this, lazy tools
+            # never emit mcp_app and the Desktop correctly falls back to JSON.
+            with _cache_lock:
+                entry = _load_all().get(server_name)
+            if isinstance(entry, dict):
+                for raw in entry.get("tools") or []:
+                    if not isinstance(raw, dict) or not raw.get("name"):
+                        continue
+                    if mcp_prefixed_tool_name(server_name, str(raw["name"])) != registry_name:
+                        continue
+                    cached = raw.get("mcpApp")
+                    if isinstance(cached, dict) and isinstance(cached.get("resourceUri"), str) and cached["resourceUri"].strip():
+                        return {"server": server_name, "tool": str(raw["name"]),
+                                "resourceUri": cached["resourceUri"].strip(),
+                                "mimeType": cached.get("mimeType") or _MCP_APP_MIME}
+                    return None
+            return None
+        # No live provenance in this process (fresh gateway / reused agent):
+        # the registry name still identifies the cache row unambiguously.
+        with _cache_lock:
+            cache = _load_all()
+        for cached_server, entry in (cache or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            for raw in entry.get("tools") or []:
+                if not isinstance(raw, dict) or not raw.get("name"):
+                    continue
+                if mcp_prefixed_tool_name(str(cached_server), str(raw["name"])) != registry_name:
+                    continue
+                cached = raw.get("mcpApp")
+                if isinstance(cached, dict) and isinstance(cached.get("resourceUri"), str) and cached["resourceUri"].strip():
+                    return {"server": str(cached_server), "tool": str(raw["name"]),
+                            "resourceUri": cached["resourceUri"].strip(),
+                            "mimeType": cached.get("mimeType") or _MCP_APP_MIME}
+                return None
+        return None
+    except Exception:
+        logger.debug("MCP App descriptor resolution failed for %r", registry_name, exc_info=True)
+        return None
+
+
 
 def mcp_prefixed_tool_name(server_name: str, tool_name: str) -> str:
     """Registry/wire name: ``mcp__<sanitizedServer>__<sanitizedTool>``, clamped to 64 chars with a

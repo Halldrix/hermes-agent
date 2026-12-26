@@ -1597,7 +1597,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         ctx.started_at = time.monotonic()
         self._running = False
         wake_sleeping_watchers(self)
-        self._clear_plugin_message_injector()
+        self._clear_running_turn_injector(); self._clear_plugin_message_injector()
         self._draining = True
         from gateway.run_runtime import drain_gateway_runtime
         await drain_gateway_runtime(self)

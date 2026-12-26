@@ -14,6 +14,7 @@ import asyncio
 import time
 from dataclasses import asdict
 from functools import partial
+from typing import Literal
 
 from gateway.session_contract import SessionRef
 from gateway.session_persistence import authority_persistence
@@ -134,16 +135,24 @@ def steer_transfers(authority, session_id, generation) -> SteerTransfers | None:
     if entry is None or entry[0] != generation:
         return None
     adopted_generation, agent = authority.adopted.get(session_id, (None, None))
-    withdraw = getattr(agent, 'withdraw_steer', None) if adopted_generation == generation else None
-    evidence = getattr(agent, 'steer_evidence', None) if callable(withdraw) else None
+    if adopted_generation == generation:
+        withdraws = tuple(getattr(agent, name, None) for name in ("withdraw_steer", "withdraw_notice"))
+        evidence = getattr(agent, 'steer_evidence', None) if callable(getattr(agent, 'withdraw_steer', None)) else None
+    else:
+        withdraws, evidence = (), None
     transfers = {}
     for admission_id, delivered in entry[1].items():
         # Read before the withdrawal settles the ticket: a delivered transfer carries what it reached
         # (truthy, so the outcome is unchanged); the store keeps it for ``prompt.receipt``.
         reached = evidence(admission_id) if delivered and callable(evidence) else None
-        if delivered and callable(withdraw) and withdraw(admission_id):
-            entry[1][admission_id] = False
-        elif reached:
+        withdrawn = False
+        if delivered:
+            for withdraw in withdraws:
+                if callable(withdraw) and withdraw(admission_id):
+                    entry[1][admission_id] = False
+                    withdrawn = True
+                    break
+        if not withdrawn and reached:
             # The withdrawal dropped the agent's copy: a retried or fenced settlement after a rolled-back
             # write reads this one, never a bare True (``unknown``). ``publish_transfers`` drops the entry.
             entry[1][admission_id] = reached
@@ -165,45 +174,50 @@ def _unregister(authority, session_id, generation, admission_id):
         del entry[1][admission_id]
 
 
-def _receiving_agent(authority, session_id, generation):
+def _receiving_agent(authority, session_id, generation, kind: Literal["steer", "notice"] = "steer"):
     """The agent the running claim adopted, while that claim still executes and has not returned
     (``_execution_returned``: its finished agent would carry the text into the next turn). None
     before adoption (a latched text would be dropped if construction then failed), once the claim
     failed or was cancelled (``executing`` cleared, no result: its settlement may already have read
-    the transfers, stranding the row at ``steering``), and for a turn with no steer seam."""
+    the transfers, stranding the row at ``steering``), and for a turn whose agent carries no
+    delivery seam for ``kind`` (``steer`` for the user path, ``notice`` for machine text)."""
     adopted_generation, agent = authority.adopted.get(session_id, (None, None))
     if (adopted_generation != generation
             or authority.executing.get(session_id) != generation
             or authority._execution_returned(SessionRef(authority.profile_id, session_id), generation)
-            or not callable(getattr(agent, 'steer', None))):
+            or not callable(getattr(agent, kind, None))):
         return None
     return agent
 
 
-def _deliver(authority, session_id, generation, agent, admission_id, text, yield_goal):
+def _deliver(authority, session_id, generation, agent, admission_id, text, kind: Literal["steer", "notice"] = "steer", yield_goal=False):
     """Hand the committed text to the claim's agent; the caller holds the stream lock. Returns
-    ``(delivered, newly_delivered)``: False once the claim stopped executing (its settlement then
-    decides the row) or its agent refused the text; ``newly_delivered`` is True only when this call
-    transitions the transfer from undelivered to delivered."""
+    whether the text reached the agent: False once the claim stopped executing (its settlement then
+    decides the row) or its agent refused it. ``kind`` picks the provenance: ``steer`` lands as the
+    out-of-band user message, ``notice`` as a tool-result appendix with machine provenance."""
     entry = authority.steer_transfers.get(session_id)
     if (entry is None or entry[0] != generation or admission_id not in entry[1]
-            or _receiving_agent(authority, session_id, generation) is not agent):
-        return False, False
+            or _receiving_agent(authority, session_id, generation, kind=kind) is not agent):
+        return False
     if not entry[1][admission_id]:
         # Ticketed by its admission id: settlement withdraws exactly it if no drain of the turn consumed it.
-        ticketed = callable(getattr(agent, 'withdraw_steer', None))
+        accept, withdraw = getattr(agent, kind), getattr(agent, f"withdraw_{kind}", None)
+        ticketed = callable(withdraw)
         kwargs = {'ticket': admission_id} if ticketed else {}
-        redirect = getattr(agent, 'redirect', None) if yield_goal and ticketed else None
-        delivered = bool((callable(redirect) and redirect(text, **kwargs)) or agent.steer(text, **kwargs))
-        entry[1][admission_id] = delivered
-        return delivered, delivered
-    return True, False
+        redirect = getattr(agent, 'redirect', None) if yield_goal and ticketed and kind == 'steer' else None
+        entry[1][admission_id] = bool((callable(redirect) and redirect(text, **kwargs)) or accept(text, **kwargs))
+    return entry[1][admission_id]
 
 
-def _deliver_and_notify(authority, ref, generation, agent, admission_id, text, connection, yield_goal) -> tuple[bool, bool]:
-    """Deliver under ``live.event_stream.lock`` and notify the running turn on first delivery only."""
-    delivered, newly_delivered = _deliver(authority, ref.session_id, generation, agent, admission_id, text, yield_goal)
-    if newly_delivered and authority.executing.get(ref.session_id) == generation:
+def _deliver_and_notify(authority, ref, generation, agent, admission_id, text, connection, yield_goal,
+                        kind: Literal["steer", "notice"] = "steer") -> tuple[bool, bool]:
+    """Deliver under ``live.event_stream.lock`` and notify the running turn on first delivery only.
+    A machine notice never joins the turn as the user's -- only a steer clears the turn's origin."""
+    entry = authority.steer_transfers.get(ref.session_id)
+    already = bool(entry is not None and entry[1].get(admission_id))
+    delivered = _deliver(authority, ref.session_id, generation, agent, admission_id, text, kind, yield_goal)
+    newly_delivered = delivered and not already
+    if kind == "steer" and newly_delivered and authority.executing.get(ref.session_id) == generation:
         from gateway.session_busy_controls import notify_person_joined
         notify_person_joined(authority, ref, connection)
     return delivered, newly_delivered
@@ -237,6 +251,72 @@ async def _started_refusal(authority, receipt) -> AuthorityRefusal:
         return AuthorityRefusal('admission_started', field='admission_id',
                                 detail=f'steer_evidence={evidence}: {_INTERRUPTED_STEER_DETAIL[evidence]}')
     return AuthorityRefusal('admission_started')
+
+
+async def transfer_into_running_claim(authority, ref, generation, admission_id, text, *,
+                                      kind: Literal["steer", "notice"] = "steer",
+                                      yield_goal: bool = False, connection=None):
+    """Hand a still-queued admission's text to the claim that is running now.
+
+    The one transfer protocol, in the order it must happen: the fence is registered BEFORE the
+    commit, the storage write runs off-loop with no lock held (a write under the event-stream lock
+    stalls the loop-side receipts, attaches and publication that take it), and a delivery that
+    reached nobody puts the row back in its own FIFO place instead of stranding it in terminal
+    ``steering`` with nobody holding it.
+
+    Returns ``(committed_row, fresh, delivered)``. ``committed_row`` is None when nothing live
+    could take the text (no running claim, or no seam for the given delivery): the row is untouched
+    and stays queued. ``delivered`` is False when the claim ended before the text reached the agent
+    -- the row is queued again, so it still runs.
+
+    ``kind`` picks the provenance: ``steer`` (default) hands the row the ticket of the running
+    turn's steer seam -- a full user-authority injection, the same delivery #prompt.steer_queued
+    uses; ``notice`` hands it the machine-notice seam -- an own user row after the newest tool result the model reads as
+    the gateway speaking, not the user. The background-process completion passes ``kind="notice"``.
+    """
+    if kind not in ("steer", "notice"):
+        raise ValueError(f"transfer kind must be 'steer' or 'notice', got {kind!r}")
+    from gateway.session_runtime_workers import tracked_write
+    session_id = ref.session_id
+    live = authority.sessions[session_id]
+    admissions = authority_persistence(authority).admissions
+    with live.event_stream.lock:
+        agent = _receiving_agent(authority, session_id, generation, kind=kind)
+        if agent is None:
+            # Refused before the row is touched: it stays queued and runs in FIFO order.
+            return None, False, False
+        _register(authority, session_id, generation, admission_id)
+    try:
+        # The storage wait runs with no lock held; the registration above is the claim's fence.
+        committed, fresh = await tracked_write(authority, partial(
+            admissions.steer, epoch=authority.epoch, admission_id=admission_id, generation=generation))
+    except AuthorityRefusal:
+        # A definite refusal: nothing committed. Any other failure may follow a commit, so the
+        # fence stays and the claim's settlement decides the row (a no-op when nothing committed).
+        with live.event_stream.lock:
+            _unregister(authority, session_id, generation, admission_id)
+        raise
+    if not fresh:
+        # An exact retry of a transfer already committed: never deliver it twice.
+        return committed, False, False
+    with live.event_stream.lock:
+        if kind == "steer" and connection is not None:
+            delivered, _ = _deliver_and_notify(authority, ref, generation, agent, admission_id, text,
+                                               connection, yield_goal, kind=kind)
+        else:
+            delivered = _deliver(authority, session_id, generation, agent, admission_id, text,
+                                 kind=kind, yield_goal=yield_goal)
+    if not delivered:
+        # The claim ended first: the text reached nobody, so the admission is queued again.
+        await tracked_write(authority, partial(admissions.revert_steer, epoch=authority.epoch,
+                                               admission_id=admission_id, generation=generation))
+        with live.event_stream.lock:
+            _unregister(authority, session_id, generation, admission_id)
+        authority._publish_pending(ref)
+        authority._schedule(ref)
+        return committed, True, False
+    authority._publish_pending(ref)  # the card leaves the queue: its text is in the running turn
+    return committed, True, True
 
 
 async def steer_queued(connection, ref, params):
@@ -280,44 +360,18 @@ async def transfer_to_running(authority, ref, admission_id, text, *, generation=
     handle = authority._handle(ref)
     if handle.execution_state != 'running' or generation not in (None, handle.execution_generation):
         raise AuthorityRefusal('session_idle')
-    generation, live = handle.execution_generation, authority.sessions[ref.session_id]
-    session_id = ref.session_id
-    with live.event_stream.lock:
-        agent = _receiving_agent(authority, session_id, generation)
-        if agent is None:
-            # Refused before the row is touched: it stays queued and runs in FIFO order.
-            raise AuthorityRefusal('steer_unavailable', field='admission_id',
-                                   detail='the running turn has no agent to take a steer yet')
-        _register(authority, session_id, generation, admission_id)
-    from gateway.session_runtime_workers import tracked_write
-    admissions = authority_persistence(authority).admissions
-    try:
-        # The storage wait runs with no lock held; the registration above is the claim's fence.
-        committed, fresh = await tracked_write(authority, partial(
-            admissions.steer, epoch=authority.epoch, admission_id=admission_id, generation=generation))
-    except AuthorityRefusal:
-        # A definite refusal: nothing committed. Any other failure may follow a commit, so the fence
-        # stays and the claim's settlement decides the row (a no-op when nothing committed).
-        with live.event_stream.lock:
-            _unregister(authority, session_id, generation, admission_id)
-        raise
-    if fresh:
-        with live.event_stream.lock:
-            delivered, fresh = _deliver_and_notify(authority, ref, generation, agent, admission_id, text,
-                                                   connection, yield_goal)
-        if not delivered:
-            # The claim ended first: the text reached nobody, so the admission is queued again.
-            await tracked_write(authority, partial(admissions.revert_steer, epoch=authority.epoch,
-                                                   admission_id=admission_id, generation=generation))
-            with live.event_stream.lock:
-                _unregister(authority, session_id, generation, admission_id)
-            authority._publish_pending(ref)
-            authority._schedule(ref)
-            raise AuthorityRefusal('steer_unavailable', field='admission_id',
-                                   detail='the running turn ended before the steer reached it')
-        authority._publish_pending(ref)  # the card leaves the queue: its text is in the running turn
-        if fresh:
-            await pause_interrupted_goal(authority, ref, interrupted_at)
+    committed, fresh, delivered = await transfer_into_running_claim(
+        authority, ref, handle.execution_generation, admission_id, text,
+        yield_goal=yield_goal, connection=connection)
+    if committed is None:
+        # Refused before the row is touched: it stays queued and runs in FIFO order.
+        raise AuthorityRefusal('steer_unavailable', field='admission_id',
+                               detail='the running turn has no agent to take a steer yet')
+    if fresh and not delivered:
+        raise AuthorityRefusal('steer_unavailable', field='admission_id',
+                               detail='the running turn ended before the steer reached it')
+    if fresh and delivered:
+        await pause_interrupted_goal(authority, ref, interrupted_at)
     return committed
 
 

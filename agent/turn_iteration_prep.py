@@ -210,11 +210,11 @@ def prepare_iteration(
     # 401 was a storm, and the pool benched the sole credential for all of them.
     agent._adopt_nous_key_before_expiry()
 
-    # Deliver a /steer sent during the last API call THIS iteration, but only when a tool result
-    # is the live tail: it is appended there as a standalone user row (never smeared onto the
-    # tool row, never inserted mid-list). Otherwise it stays buffered for the post-tool drain or
-    # the turn-end hand-back, so no row already sent or persisted is ever reordered.
+    # Deliver a /steer or a machine notice pending at the live tool tail as its own row there
+    # (never smeared onto the persisted tool row, never inserted mid-list). With no live tail
+    # nothing is drained: both stay buffered for the post-tool drain or the turn-end hand-back.
     _deliver_pending_steer_at_tool_tail(agent, messages)
+    _deliver_pending_notices_at_tool_tail(agent, messages)
 
     # One-shot run-budget wrap-up notice at 80% of agent.run_budget_seconds, appended to the
     # newest tool result; off with no budget.
@@ -338,6 +338,42 @@ def _deliver_pending_steer_at_tool_tail(agent: Any, messages: Any) -> bool:
     logger.debug("Pre-API-call steer drain: appended user row after the tool-result tail")
     notify_steer_drained(agent, steer_text, "before_request")
     return True
+
+
+def _deliver_pending_notices_at_tool_tail(agent: Any, messages: Any) -> bool:
+    """Drain the pending machine notice and append it as its own user row after the tool-result
+    tail (machine footer, never the user marker), only when ``messages[-1]`` is a tool result.
+    Otherwise drain nothing: the notice stays buffered for the turn-end drain/requeue path."""
+    from session_rules.recovery import trailing_tool_run_has_receipt
+    if not trailing_tool_run_has_receipt(messages):
+        return False
+    notice_text = agent._drain_pending_notices()
+    if not notice_text:
+        return False
+    from agent.prompt_builder import notice_user_row
+    messages.append(notice_user_row(notice_text))
+    logger.debug("Pre-API-call notice drain: appended machine notice row after the tool-result tail")
+    return True
+
+
+def _inject_pending_after_newest_tool_result(agent: Any, messages: Any, rows: Any) -> None:
+    """Insert pending rows (``(row_builder, text, requeue)`` tuples, skipped when text is falsy) in ONE
+    tail scan after the newest tool message, in declared order; requeue each to its own drain when the
+    batch carried no live tool-result tail (nothing else can deliver it this iteration).
+
+    Only the live tail (the trailing tool run with a real receipt) accepts rows: inserting after an
+    older tool message would reorder rows already sent or persisted and break the prompt cache, so
+    anything else leaves the text buffered for ``apply_pending_*_to_tool_results`` / turn-end."""
+    pending = [(rb, t, rq) for rb, t, rq in rows if t]
+    if not pending:
+        return
+    from session_rules.recovery import trailing_tool_run_has_receipt
+    if trailing_tool_run_has_receipt(messages):
+        messages.extend(rb(t) for rb, t, _rq in pending)
+        return
+    for _rb, t, rq in pending:
+        if rq is not None:
+            rq(agent, t)
 
 
 @dataclass
