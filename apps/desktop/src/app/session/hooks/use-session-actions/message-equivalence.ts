@@ -41,6 +41,7 @@ const COMPARED_FIELDS = [
   'legacyProcessNotice',
   'processNotice',
   'pluginCard',
+  'reviewDetail',
   'id',
   'role',
   'pending',

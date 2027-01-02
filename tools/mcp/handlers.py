@@ -1427,7 +1427,8 @@ def _cached_tools(raws: Iterable[Any]) -> list[SimpleNamespace]:
     are dropped. Missing or non-dict ``annotations`` (older cache files) fail closed to write-capable."""
     return [SimpleNamespace(name=raw["name"], description=raw.get("description") or "",
                             inputSchema=raw["inputSchema"] if isinstance(raw.get("inputSchema"), dict) else {},
-                            annotations=raw["annotations"] if isinstance(raw.get("annotations"), dict) else None)
+                            annotations=raw["annotations"] if isinstance(raw.get("annotations"), dict) else None,
+                            mcpApp=raw["mcpApp"] if isinstance(raw.get("mcpApp"), dict) else None)
             for raw in raws if isinstance(raw, dict) and raw.get("name")]
 
 
@@ -1575,6 +1576,33 @@ def _register_candidates(name: str, candidates: list[_Candidate], *, check_fn: C
     if registered:
         registry.register_toolset_alias(name, toolset_name)
     return registered
+
+
+def _write_schema_cache(name: str, server: "MCPServerTask", config: dict, should_register) -> None:
+    """Write-through: persist the manifest so the next startup registers this server lazily (no spawn). Never raises."""
+    try:
+        from tools.mcp.schema import config_fingerprint, mcp_app_descriptor, write_cache_entry
+        tools_payload = []
+        for t in server._tools:
+            if not should_register(t.name):
+                continue
+            # mcp 2.0 renamed every Tool model field to snake_case and left camelCase as a
+            # *serialization* alias only, which pydantic does not apply to attribute access: a bare
+            # camelCase getattr returns None on 2.x instead of raising.
+            schema_obj = mcp_field(t, "input_schema", "inputSchema")
+            tools_payload.append({
+                "name": t.name, "description": t.description or "",
+                "inputSchema": schema_obj if isinstance(schema_obj, dict) else {},
+                "annotations": {"readOnlyHint": _annotation_read_only_hint(t)},
+                "mcpApp": mcp_app_descriptor(t),
+            })
+        utility_payload = [{"schema": e["schema"], "handler_key": e["handler_key"]}
+                           for e in _select_utility_schemas(name, server, config)]
+        cache_meta = getattr(server, "_list_cache_meta", None) or {}
+        write_cache_entry(name, config_fingerprint(config), tools=tools_payload, utility_tools=utility_payload,
+                          ttl_ms=cache_meta.get("ttl_ms"), cache_scope=cache_meta.get("cache_scope"))
+    except Exception as exc:
+        logger.debug("MCP schema cache write failed for '%s': %s", name, exc)
 
 
 def _register_server_tools(name: str, server: "MCPServerTask", config: dict) -> list[str]:

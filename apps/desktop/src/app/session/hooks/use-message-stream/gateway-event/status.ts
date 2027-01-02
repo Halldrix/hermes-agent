@@ -38,6 +38,10 @@ import { clearActiveSessionTodos } from '@/store/todos'
 
 import type { GatewayEventContext, GatewayEventDeps } from './types'
 
+// The /review row shows the FULL saved payload (content + fields), so the cap
+// must fit a real memory instead of truncating it mid-sentence.
+const REVIEW_DETAIL_MAX_CHARS = 4000
+
 /** The session a notice frame names (never the routed/focused one), scoped by its (connection, profile) backend. */
 function noticeOwner({ event, explicitSid }: GatewayEventContext): NoticeOwner {
   return {
@@ -194,9 +198,9 @@ function noticeRowId(messages: ChatMessage[], id: string, text: string): null | 
 function appendNoticeOnce(
   deps: GatewayEventDeps,
   sessionId: string,
-  row: { at: number; entrance?: boolean; id: string; processNotice?: true; text: string }
+  row: { at: number; entrance?: boolean; id: string; processNotice?: true; reviewDetail?: string; text: string }
 ): void {
-  const { at, processNotice, text } = row
+  const { at, processNotice, reviewDetail, text } = row
   const id = noticeRowId(deps.sessionStateByRuntimeIdRef.current.get(sessionId)?.messages ?? [], row.id, text)
 
   if (!id) {
@@ -212,7 +216,14 @@ function appendNoticeOnce(
           ...state,
           messages: [
             ...state.messages,
-            { id, processNotice, role: 'system', parts: [textPart(text, at)], timestamp: at }
+            {
+              id,
+              processNotice,
+              role: 'system',
+              parts: [textPart(text, at)],
+              timestamp: at,
+              ...(reviewDetail ? { reviewDetail } : {})
+            }
           ]
         }
   )
@@ -439,13 +450,23 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
       .trim()
       .replace(/^[^\p{L}\p{N}]+/u, '')
 
+    const reviewDetail = Array.from(coerceGatewayText(payload?.detail).trim())
+      .slice(0, REVIEW_DETAIL_MAX_CHARS)
+      .join('')
+
     if (text && sessionId) {
       // Keyed by the frame, not the clock: a second copy of this event keeps its one row.
       const id = noticeId('review-summary', event)
 
       // Only this live arrival earns the row's one-shot entrance (HADESK-590);
       // reconnect replays, remounts, chat switches and reloads render it settled.
-      appendNoticeOnce(deps, sessionId, { at: occurredAt, entrance: !event.replayed, id, text: `review:${text}` })
+      appendNoticeOnce(deps, sessionId, {
+        at: occurredAt,
+        entrance: !event.replayed,
+        id,
+        ...(reviewDetail ? { reviewDetail } : {}),
+        text: `review:${text}`
+      })
     }
 
     return true

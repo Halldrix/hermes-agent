@@ -310,6 +310,11 @@ const SystemMessageBody: FC = () => {
     | undefined
 
   const slashSegments = useAuiState(s => s.message.metadata.custom?.slashSegments) as ReplySegment[] | undefined
+  const reviewDetail = useAuiState(s => {
+    const value = s.message.metadata.custom?.reviewDetail
+
+    return typeof value === 'string' ? value : ''
+  })
 
   const contentRefused = useAuiState(s => s.message.metadata.custom?.contentRefused as undefined | { notice?: string })
 
@@ -356,9 +361,13 @@ const SystemMessageBody: FC = () => {
   const reviewNote = text.match(REVIEW_NOTE_RE)
 
   if (reviewNote?.groups) {
-    // A newly arriving review plays its one-shot entrance (HADESK-590); every
-    // other mount renders the same row settled.
-    return <ReviewNote detail={reviewNote.groups.detail.trim()} label={reviewNote.groups.label.trim()} />
+    return (
+      <ReviewNote
+        detail={reviewNote.groups.detail.trim()}
+        label={reviewNote.groups.label.trim()}
+        summary={reviewDetail}
+      />
+    )
   }
 
   const steerNote = text.match(STEER_NOTE_RE)

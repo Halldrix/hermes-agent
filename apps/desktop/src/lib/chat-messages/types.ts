@@ -102,6 +102,9 @@ export type ChatMessage = {
   pluginCard?: PluginCard
   /** A command's answer as styled runs; the text part holds the same words without Markdown marks. */
   slashSegments?: ReplySegment[]
+  /** On-demand account of what a background review applied, shown by the
+   *  self-improvement row's disclosure. Absent on older backends. */
+  reviewDetail?: string
   timestamp?: number
   completedAt?: number
   pending?: boolean
@@ -205,12 +208,16 @@ export type GatewayEventPayload = {
   percent?: number | null
   args?: unknown
   arguments?: unknown
+  /** MCP App declaration on tool.complete (gateway/run_turn_progress.py). */
+  mcp_app?: { server: string; tool: string; resourceUri: string; mimeType: string }
   context?: string
   input?: unknown
   labels?: ToolLabel[]
   preview?: string
   result?: unknown
   summary?: string
+  /** review.summary: optional on-demand detail about what the review applied. */
+  detail?: string
   error?: string | boolean
   // error — the gateway's machine-readable cause, when it has one (currently
   // "provider_not_configured" from a failed agent init). Absent on older

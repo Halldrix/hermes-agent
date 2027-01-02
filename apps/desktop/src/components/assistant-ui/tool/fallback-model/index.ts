@@ -1819,6 +1819,7 @@ export function buildToolView(call: ToolPart, inlineDiff: string): ToolView {
     icon: meta.icon,
     imageUrl: toolImageUrl(argsRecord, resultRecord),
     inlineDiff,
+    mcpApp: part.toolResultMetadata?.mcp_app,
     outcomeLabel: outcome.label,
     previewTarget: toolPreviewTarget(rowToolName(part), argsRecord, resultRecord),
     rendersAnsi: rendersAnsi || undefined,

@@ -425,11 +425,12 @@ describe('SandboxedFrame in the Webapp', () => {
     }
   })
 
-  it('leaves native Desktop on the direct data: frame', () => {
+  it('serves data: HTML through srcdoc on native Desktop', () => {
     const { container } = render(<SandboxedFrame src={guest} title="Widget" />)
     const frame = container.querySelector('iframe')!
 
-    expect(frame.getAttribute('src')).toBe(guest)
+    expect(frame.getAttribute('src')).toBeNull()
+    expect(frame.getAttribute('srcdoc')).toBe('<script>parent.postMessage("ready", "*")</script>')
     expect(frame.getAttribute('sandbox')).toBe(SANDBOXED_FRAME_DEFAULT_SANDBOX)
   })
 })

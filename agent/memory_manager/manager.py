@@ -52,7 +52,7 @@ _SCRUB_HEAD_START_S = 0.5
 # The most a scrub's delay is made up to the provider before it is read again (see MemoryManager._catch_up).
 _CATCH_UP_CAP_S = 2.0
 _SYNC_THREAD = "mem-sync"
-_EXTERNAL_PREFETCH_TIMEOUT_S = 8.0
+_EXTERNAL_PREFETCH_TIMEOUT_S = 30.0
 # A background provider call (sync_turn / queue_prefetch) running longer than this is treated as
 # stuck. Well above the shutdown drain bound and the prefetch timeout so a slow-but-healthy backend
 # is never counted.

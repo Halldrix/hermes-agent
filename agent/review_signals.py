@@ -65,7 +65,7 @@ _ANSWERED_SHARE = 0.5  # of the interval
 
 def before_memory_trigger(agent: Any) -> bool:
     """The conversation has fewer user turns than memory's own review waits for, so that one cannot have run."""
-    return agent._user_turn_count < agent._memory_nudge_interval
+    return getattr(agent, "_user_turn_count", 0) < getattr(agent, "_memory_nudge_interval", 0)
 
 
 def memory_joins_skill_review(agent: Any, messages: list[dict[str, Any]]) -> bool:

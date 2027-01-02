@@ -580,7 +580,8 @@ function systemRuntimeMessage(
         ...(message.slashSegments ? { slashSegments: message.slashSegments } : {}),
         ...pluginCardMeta(message),
         ...contentRefusedMeta(message),
-        ...failedTurnRetryMeta(message)
+        ...failedTurnRetryMeta(message),
+        ...(message.reviewDetail ? { reviewDetail: message.reviewDetail } : {})
       }
     }
   } as ThreadMessage

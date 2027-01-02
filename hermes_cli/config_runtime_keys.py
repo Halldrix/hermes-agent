@@ -35,6 +35,9 @@ CORE_RUNTIME_KEYS: dict[str, str] = {
     "agent.personalities": "hermes_cli/personality.py available_personalities()",
     "dashboard.sessions": "hermes_cli/web_server_session_relay.py sessions_mode() (legacy|gateway; unset = gateway, legacy on Hermes Cloud)",
     "agent.reasoning_effort": "hermes_constants.py resolve_reasoning_config() and every surface's session build",
+    "display.background_process_delivery": (
+        "gateway/session_process_notice.py delivery_mode() (unset = queue)"
+    ),
     "display.busy_ack_enabled": "gateway/run.py _DISPLAY_ENV_BRIDGE",
     "display.busy_text_mode": "gateway/run.py _DISPLAY_ENV_BRIDGE",
     **{f"terminal.{key}": "hermes_cli/terminal_env.py TERMINAL_CONFIG_ENV_MAP" for key in (
